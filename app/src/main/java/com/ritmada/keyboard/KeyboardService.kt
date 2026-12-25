@@ -1,7 +1,6 @@
 package com.ritmada.keyboard
 
 import android.content.ClipDescription
-import android.content.InputContentInfo
 import android.inputmethodservice.InputMethodService
 import android.net.Uri
 import android.os.Handler
@@ -11,6 +10,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
 import android.widget.Toast
