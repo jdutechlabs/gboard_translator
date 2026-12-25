@@ -1,7 +1,9 @@
 package com.ritmada.keyboard
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -16,10 +18,12 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 
 class SettingsActivity : Activity() {
 
     private lateinit var prefs: Prefs
+    private var voiceStatusView: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +88,7 @@ class SettingsActivity : Activity() {
         root.addView(checkBox("Number row", prefs.numberRow) { prefs.numberRow = it })
         root.addView(checkBox("Sound", prefs.soundEnabled) { prefs.soundEnabled = it })
         root.addView(checkBox("Vibration", prefs.vibrationEnabled) { prefs.vibrationEnabled = it })
+        root.addView(checkBox("Glide typing", prefs.glideEnabled) { prefs.glideEnabled = it })
 
         root.addView(sectionLabel("One-handed mode"))
         val oneHandedOptions = listOf("off", "left", "right")
@@ -250,6 +255,73 @@ class SettingsActivity : Activity() {
         })
         root.addView(shortcutList)
 
+        root.addView(sectionLabel("Translate target"))
+        val translateTargets = listOf(
+            "English",
+            "Hinglish",
+            "Pidgin",
+            "Yoruba",
+            "Hausa",
+            "Igbo",
+            "French",
+            "Arabic"
+        )
+        val targetSpinner = Spinner(this)
+        val targetAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            translateTargets
+        )
+        targetAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        targetSpinner.adapter = targetAdapter
+        targetSpinner.setSelection(
+            translateTargets.indexOf(prefs.translateTarget).coerceAtLeast(0)
+        )
+        targetSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>?,
+                view: View?,
+                position: Int,
+                id: Long
+            ) {
+                prefs.translateTarget = translateTargets[position]
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {
+            }
+        }
+        root.addView(targetSpinner)
+
+        root.addView(sectionLabel("Voice input"))
+        val voiceStatus = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF555555.toInt())
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        voiceStatusView = voiceStatus
+        refreshVoiceStatus()
+        root.addView(voiceStatus)
+        root.addView(Button(this).apply {
+            text = "Grant microphone permission"
+            setOnClickListener {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "Microphone permission already granted",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    refreshVoiceStatus()
+                } else {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        REQUEST_RECORD_AUDIO
+                    )
+                }
+            }
+        })
+
         root.addView(Button(this).apply {
             text = "Enable Keyboard"
             setOnClickListener {
@@ -262,14 +334,52 @@ class SettingsActivity : Activity() {
                 getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
             }
         })
+
+        root.addView(sectionLabel("About"))
         root.addView(TextView(this).apply {
-            text = "Ritmada Keyboard 2.0"
+            text = "Ritmada Keyboard 2.0\n" +
+                "Offline typing, suggestions, glide typing, clipboard history, " +
+                "voice input, translation, emoji search and GIF search.\n" +
+                "Password fields are never learned, clipped, translated, or sent to voice."
             textSize = 12f
             setTextColor(0xFF777777.toInt())
-            setPadding(0, dp(24), 0, 0)
+            setPadding(0, dp(4), 0, dp(16))
         })
 
         setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshVoiceStatus()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_RECORD_AUDIO) {
+            refreshVoiceStatus()
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            Toast.makeText(
+                this,
+                if (granted) "Microphone permission granted" else "Microphone permission denied",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun refreshVoiceStatus() {
+        val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        voiceStatusView?.text = if (granted) {
+            "Microphone permission: granted"
+        } else {
+            "Microphone permission: not granted"
+        }
     }
 
     private fun title(text: String): TextView {
@@ -303,4 +413,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val REQUEST_RECORD_AUDIO = 1001
+    }
 }

@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 class KeyboardView(context: Context) : View(context) {
 
@@ -28,11 +29,25 @@ class KeyboardView(context: Context) : View(context) {
         fun onRemovePersonalWord(word: String)
         fun onUndoAutocorrect()
         fun onCycleLanguage()
+        fun onGlideWord(word: String)
+        fun onClipboardPaste(text: String)
+        fun onClipboardPin(text: String)
+        fun onClipboardDelete(text: String)
+        fun onGifSearch(query: String)
+        fun onGifSelected(url: String)
+        fun onResultCommit(text: String)
+        fun onMicPressed()
+        fun onTranslatePressed()
+        fun onTranslateTargetCycle()
     }
 
     var listener: Listener? = null
     var soundEnabled: Boolean = true
     var hapticsEnabled: Boolean = true
+    var glideEnabled: Boolean = true
+    var glideBlocked: Boolean = false
+    private var glideWords: List<String> = emptyList()
+    private var glideDecoder: GlideDecoder? = null
 
     private var theme: KeyboardTheme = Themes.DARK
     private var shift: Boolean = false
@@ -78,6 +93,13 @@ class KeyboardView(context: Context) : View(context) {
         var longPressActive: Boolean = false
         var longPressOptions: List<String> = emptyList()
         var wordDeleted: Boolean = false
+        val glidePath: MutableList<GlidePoint> = mutableListOf()
+    }
+
+    fun setGlideWords(words: List<String>) {
+        if (glideWords == words) return
+        glideWords = words
+        glideDecoder = null
     }
 
     fun setShift(shift: Boolean) {
@@ -109,6 +131,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun rebuildLayout() {
         layout = KeyboardLayout.build(page, shift, numberRow, emojiCategory)
+        glideDecoder = null
         if (width > 0 && height > 0) computeHits()
         invalidate()
     }
@@ -169,6 +192,7 @@ class KeyboardView(context: Context) : View(context) {
             y += rowHeight + rowGap
         }
         hits = list
+        glideDecoder = null
     }
 
     private fun hitTest(x: Float, y: Float): Hit? {
@@ -209,6 +233,9 @@ class KeyboardView(context: Context) : View(context) {
                         lastX = x,
                         lastY = y
                     )
+                    if (glideEnabled && !glideBlocked && isGlideStartKey(hit.key)) {
+                        state.glidePath.add(GlidePoint(x, y))
+                    }
                     pointers[id] = state
                     handleDown(state)
                     invalidate()
@@ -223,6 +250,17 @@ class KeyboardView(context: Context) : View(context) {
                     val y = event.getY(i)
                     state.lastX = x
                     state.lastY = y
+                    if (state.glidePath.isNotEmpty() &&
+                        !state.longPressActive &&
+                        state.glidePath.size < 512
+                    ) {
+                        val last = state.glidePath.last()
+                        val gdx = x - last.x
+                        val gdy = y - last.y
+                        if (sqrt(gdx * gdx + gdy * gdy) >= dp(2f)) {
+                            state.glidePath.add(GlidePoint(x, y))
+                        }
+                    }
                     val dx = x - state.startX
                     val dy = y - state.startY
                     if (state.longPressActive) {
@@ -335,6 +373,20 @@ class KeyboardView(context: Context) : View(context) {
                     feedback()
                     break
                 }
+            }
+        }
+        if (state.glidePath.isNotEmpty() && !state.longPressActive) {
+            val last = state.glidePath.last()
+            val gdx = state.lastX - last.x
+            val gdy = state.lastY - last.y
+            if (sqrt(gdx * gdx + gdy * gdy) >= dp(1f)) {
+                state.glidePath.add(GlidePoint(state.lastX, state.lastY))
+            }
+            val word = decodeGlide(state)
+            if (word != null) {
+                listener?.onGlideWord(word)
+                feedback()
+                return
             }
         }
         val key = state.hit.key
@@ -480,6 +532,47 @@ class KeyboardView(context: Context) : View(context) {
             rects.add(RectF(left, top, left + boxWidth, top + dp(44f)))
         }
         return rects
+    }
+
+    private fun isGlideStartKey(key: Key): Boolean {
+        return key.action == KeyAction.CHAR &&
+            key.label.length == 1 &&
+            key.label[0].isLetter()
+    }
+
+    private fun decodeGlide(state: PointerState): String? {
+        if (!glideEnabled || glideBlocked) return null
+        val path = state.glidePath
+        if (path.size < 3) return null
+        val first = path.first()
+        val limit = dp(28f)
+        val limitSquared = limit * limit
+        var maxSpanSquared = 0f
+        for (point in path) {
+            val dx = point.x - first.x
+            val dy = point.y - first.y
+            val distanceSquared = dx * dx + dy * dy
+            if (distanceSquared > maxSpanSquared) maxSpanSquared = distanceSquared
+        }
+        if (maxSpanSquared < limitSquared) return null
+        val decoder = glideDecoder ?: buildGlideDecoder().also { glideDecoder = it }
+        return decoder?.decode(path)
+    }
+
+    private fun buildGlideDecoder(): GlideDecoder? {
+        if (glideWords.isEmpty() || hits.isEmpty()) return null
+        val centers = mutableMapOf<Char, GlidePoint>()
+        for (hit in hits) {
+            val key = hit.key
+            if (key.action == KeyAction.CHAR && key.label.length == 1) {
+                val ch = key.label[0].lowercaseChar()
+                if (ch.isLetter()) {
+                    centers[ch] = GlidePoint(hit.rect.centerX(), hit.rect.centerY())
+                }
+            }
+        }
+        if (centers.isEmpty()) return null
+        return GlideDecoder(glideWords, centers)
     }
 
     private fun swipeThreshold(): Float = dp(36f)

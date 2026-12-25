@@ -17,7 +17,8 @@ jobs:
       - name: Test and Build
         env:
           GROQ_KEY: ${{ secrets.GROQ_KEY }}
-        run: gradle :app:testDebugUnitTest :app:assembleDebug -PGROQ_KEY="${GROQ_KEY}" --no-daemon
+          GIF_KEY: ${{ secrets.GIF_KEY }}
+        run: gradle :app:testDebugUnitTest :app:assembleDebug -PGROQ_KEY="${GROQ_KEY}" -PGIF_KEY="${GIF_KEY}" --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: ritmada-keyboard-debug

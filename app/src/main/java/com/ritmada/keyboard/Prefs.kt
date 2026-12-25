@@ -42,6 +42,12 @@ class Prefs(context: Context) {
             sp.edit().putString("one_handed", value).apply()
         }
 
+    var glideEnabled: Boolean
+        get() = sp.getBoolean("glide_enabled", true)
+        set(value) {
+            sp.edit().putBoolean("glide_enabled", value).apply()
+        }
+
     var languagesEnabled: Set<String>
         get() = sp.getStringSet("languages_enabled", null)?.toSet()
             ?: setOf("en", "pcm", "yo", "ha", "ig")

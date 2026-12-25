@@ -1,60 +1,100 @@
 # Ritmada Keyboard
 
-Ritmada Keyboard is a custom Android soft keyboard (IME) written in Kotlin. It is
-built for fast everyday typing with a Gboard-inspired layout, multi-touch input,
-long-press accents and symbols, symbols and emoji pages, themes, an optional
-number row, adjustable height, and one-handed left/right alignment.
+Ritmada Keyboard is a custom Android soft keyboard (IME) written in Kotlin for fast,
+offline-first everyday typing. It has a Gboard-inspired QWERTY layout, multilingual
+suggestions and autocorrect, glide typing, clipboard history, voice input, translation,
+emoji search, GIF search, themes, and keyboard layout controls.
 
-## Current features (Phase 2)
+## Features
 
-- QWERTY layout with shift, backspace, space, enter, and multi-touch support.
-- Commit on key down, key press popup preview, nearest-key gap hit testing,
-  optional click sound and haptic feedback.
+### Typing and layout
+- QWERTY layout with shift, backspace, space, enter, symbols page (`?123`), and emoji page.
+- Multi-touch pointer tracking with commit-on-key-down, key press popup preview, and
+  nearest-key gap hit testing for fast two-thumb typing.
 - Long-press letter accents/symbols popup row.
-- Long-press delete repeats and deletes a word; swipe left on delete removes
-  the previous word; swipe space left/right moves the cursor by word.
-- Symbols page (`?123`) and emoji page with categories.
-- Number row toggle.
-- Light and dark themes plus three custom preset color sets (`ocean`, `sunset`,
-  `forest`).
-- Adjustable keyboard height (200–360 dp) and one-handed left/right offset.
-- Top bar with suggestion slots and clipboard, mic, and settings shortcuts.
-- Basic typing works fully offline.
+- Long-press delete repeats quickly and deletes a whole word after 8 repeats; swipe left
+  on delete removes the previous word; swipe space left/right moves the cursor by word.
+- Optional number row, light/dark plus three custom color presets (`ocean`, `sunset`,
+  `forest`), adjustable keyboard height (200–360 dp), and one-handed left/right offset.
+- Optional glide typing (toggle in settings): slide across letters and GlideDecoder
+  matches the path to dictionary word shapes.
+- Floating keyboard mode is not implemented; the docked keyboard with adjustable height
+  and one-handed offset covers compact use without overlay permission.
 
-## Floating mode
+### Smart typing
+- Bundled starter dictionaries for English, Pidgin, Yoruba, Hausa, and Igbo.
+- Top-bar suggestions with tap-to-commit and long-press-to-remove-from-personal-dictionary.
+- Autocorrect on space/punctuation with a 3-second Undo button, next-word prediction
+  from bigrams and frequency, auto-capitalization, and double-space period.
+- Personal dictionary add/remove and text shortcut expansion (for example `brb` ->
+  `be right back`) configured in settings.
+- Active language can be switched from the keyboard top bar or settings; the IME subtype
+  updates with the selected language.
 
-Floating keyboard mode is not implemented. The keyboard remains docked; the
-adjustable height and one-handed left/right offset controls in the app settings
-cover compact and one-handed use without requiring overlay permission.
+### Clipboard, voice, translate, emoji, GIF
+- Clipboard history captured while the keyboard is active, with pin/unpin and delete
+  controls in the top-bar clipboard panel (history capped at 30 entries).
+- Voice input using Android `SpeechRecognizer`; grant microphone permission from settings
+  and tap the mic shortcut on the keyboard.
+- Translation with Groq chat completions (`openai/gpt-oss-120b`) including Hinglish-aware
+  prompting. Tap the globe shortcut to translate the selected text (or text before the
+  cursor); long-press it to cycle the target language. The target can also be chosen in
+  settings.
+- Emoji search panel with keyword filtering, plus GIF search using Tenor v2. Selecting a
+  GIF commits it as image content when supported by the editor, otherwise inserts its URL.
 
-## Build on GitHub Actions
+## Privacy and security
 
-1. Push this repository to GitHub.
-2. Open the **Actions** tab and wait for the `build-apk` workflow to finish.
-3. Open the latest run, download the `ritmada-keyboard-debug` artifact, unzip
-   it, and install `app-debug.apk`.
+- Basic typing, suggestions, autocorrect, dictionaries, and glide typing work fully offline.
+- Network access is used only for explicit voice, translation, and GIF requests.
+- Password fields are detected from `EditorInfo` password variations and
+  `IME_FLAG_NO_PERSONALIZED_LEARNING`. In password fields the keyboard never learns,
+  never shows suggestions or autocorrects, never reads or writes the clipboard, never
+  glides, never translates, never starts voice input, and never uses the network; it only
+  commits typed characters.
+- Clipboard history is not captured while a password field is active.
+- No API keys are hardcoded. `GROQ_KEY` and optional `GIF_KEY` are supplied as GitHub
+  repository secrets and Gradle properties (`-PGROQ_KEY`, `-PGIF_KEY`) into `BuildConfig`.
 
-## Install and enable
+## Build APK with GitHub Actions
 
-1. Install `app-debug.apk` on the phone (allow install from unknown sources if
-   prompted).
-2. Go to **Settings → System → Languages & input → On-screen keyboard → Manage
+1. Push changes to the repository.
+2. Push triggers the `build-apk` Actions workflow. Open the **Actions** tab and wait for
+   the latest run to finish.
+3. Open the latest run, download the `ritmada-keyboard-debug` artifact (the downloaded
+   file is `ritmada-keyboard-debug.zip`), unzip it, install `app-debug.apk` on the phone.
+   Allow install from unknown sources if prompted.
+
+The workflow runs `gradle :app:testDebugUnitTest :app:assembleDebug` with JDK 17 and
+uploads the APK as the artifact named `ritmada-keyboard-debug`.
+
+## Enable the keyboard
+
+1. Install `app-debug.apk`.
+2. Go to **Settings -> System -> Languages & input -> On-screen keyboard -> Manage
    keyboards**.
-3. Turn **Ritmada Keyboard** ON, then switch to it with the keyboard picker.
+3. Turn **Ritmada Keyboard** ON.
+4. Switch to Ritmada Keyboard with the keyboard picker.
 
-## Settings
-
-Open the Ritmada Keyboard app (or the top bar settings icon) to configure theme,
-keyboard height, number row, sound, vibration, and one-handed mode.
+Open the **Ritmada Keyboard** app (or the top-bar settings icon) to configure theme,
+height, number row, sound, vibration, glide typing, one-handed mode, languages, personal
+dictionary, text shortcuts, translate target, and microphone permission.
 
 ## Secrets
 
-- `GROQ_KEY` is required for translation support in a later update.
-- `GIF_KEY` is optional for GIF search in a later update.
-- Keys are supplied through GitHub repository secrets and Gradle properties;
-  no API keys are hardcoded in source.
+- `GROQ_KEY` is required for translation; if missing, the keyboard shows a friendly
+  "GROQ_KEY is not configured" message.
+- `GIF_KEY` is optional for GIF search; if missing, the GIF tab shows
+  "GIF key not configured".
+- Configure both as GitHub repository secrets. The workflow passes them to Gradle as
+  `-PGROQ_KEY` and `-PGIF_KEY`; no API keys are committed to source.
 
-## Privacy
+## Tests
 
-Basic typing requires no network access. Password fields never trigger
-learning, suggestions, clipboard access, translation, or voice capture.
+JVM unit tests cover the suggestion engine, glide decoder, clipboard history filtering,
+and password guard predicate:
+
+- `SuggestionEngineTest.kt`
+- `GlideDecoderTest.kt`
+- `ClipboardHelperTest.kt`
+- `PrivacyGuardTest.kt`

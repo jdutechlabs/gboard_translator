@@ -1,10 +1,16 @@
 package com.ritmada.keyboard
 
+import android.content.ClipDescription
+import android.content.InputContentInfo
 import android.inputmethodservice.InputMethodService
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
 import android.widget.Toast
@@ -13,12 +19,17 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private lateinit var prefs: Prefs
     private lateinit var engine: SuggestionEngine
+    private lateinit var clipboardHelper: ClipboardHelper
+    private lateinit var voiceInput: VoiceInput
     private var container: KeyboardContainer? = null
+    private val dictionaryWords = mutableMapOf<String, List<String>>()
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private var shift: Boolean = false
     private var passwordField: Boolean = false
     private var currentLanguage: String = "en"
     private var subtypeSyncedLanguage: String = ""
     private var pendingUndo: UndoState? = null
+    private var gifRequestId: Int = 0
 
     private data class UndoState(val original: String, val corrected: String)
 
@@ -28,13 +39,37 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         engine = SuggestionEngine()
         loadDictionaries()
         currentLanguage = prefs.currentLanguage
+        clipboardHelper = ClipboardHelper(this) { entries ->
+            mainHandler.post { container?.updateClipboard(entries) }
+        }
+        voiceInput = VoiceInput(
+            this,
+            { text ->
+                mainHandler.post { commitVoiceResult(text) }
+            },
+            { message ->
+                mainHandler.post {
+                    if (!passwordField) {
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    override fun onDestroy() {
+        clipboardHelper.stop()
+        voiceInput.destroy()
+        super.onDestroy()
     }
 
     private fun loadDictionaries() {
         for (language in SUPPORTED_LANGUAGES) {
             try {
                 assets.open("dict/$language.txt").bufferedReader().use { reader ->
-                    engine.loadWords(language, reader.readLines())
+                    val lines = reader.readLines()
+                    dictionaryWords[language] = lines
+                    engine.loadWords(language, lines)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to load dictionary for $language", e)
@@ -53,9 +88,11 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         currentLanguage = prefs.currentLanguage
         val view = KeyboardContainer(this, prefs, this)
         container = view
+        view.setGlideWords(dictionaryWords[currentLanguage] ?: emptyList())
         view.applyPreferences()
         view.setShift(false)
         view.setPasswordMode(passwordField)
+        view.updateClipboard(clipboardHelper.history())
         if (passwordField) view.setSuggestions(emptyList()) else refreshSuggestions()
         return view
     }
@@ -64,8 +101,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         super.onStartInputView(info, restarting)
         passwordField = isPasswordField(info)
         currentLanguage = prefs.currentLanguage
+        clipboardHelper.setPasswordField(passwordField)
+        if (passwordField) {
+            clipboardHelper.stop()
+            gifRequestId += 1
+            voiceInput.stop()
+        } else {
+            clipboardHelper.start()
+        }
         container?.applyPreferences()
+        container?.setGlideWords(dictionaryWords[currentLanguage] ?: emptyList())
         container?.setPasswordMode(passwordField)
+        container?.closeSearchPanel()
+        container?.hideClipboardPanel()
+        container?.updateClipboard(clipboardHelper.history())
         syncPersonalDictionary()
         shift = false
         container?.setShift(false)
@@ -79,6 +128,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        clipboardHelper.stop()
+        voiceInput.stop()
+        container?.closeSearchPanel()
+        container?.hideClipboardPanel()
         container?.keyboardView?.cancelTouches()
         super.onFinishInputView(finishingInput)
     }
@@ -88,21 +141,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val inputType = info.inputType
         val inputClass = inputType and EditorInfo.TYPE_MASK_CLASS
         val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
-        if ((info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
-        if (inputClass == EditorInfo.TYPE_CLASS_TEXT) {
-            if (variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            ) {
-                return true
-            }
-        }
-        if (inputClass == EditorInfo.TYPE_CLASS_NUMBER &&
-            variation == EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD
-        ) {
-            return true
-        }
-        return false
+        val noPersonalizedLearning =
+            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+        return PrivacyGuard.isPasswordField(inputClass, variation, noPersonalizedLearning)
     }
 
     override fun onTextCommit(text: String) {
@@ -115,6 +156,12 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             ic.commitText(text, 1)
             resetShift()
             container?.setSuggestions(emptyList())
+            return
+        }
+        val currentContainer = container
+        if (currentContainer?.isSearchPanelOpen() == true) {
+            currentContainer.appendSearch(text)
+            resetShift()
             return
         }
         if (text.length == 1 && isFinalizerPunctuation(text[0])) {
@@ -159,6 +206,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onReplaceLastChar(text: String) {
+        if (!passwordField && container?.isSearchPanelOpen() == true) {
+            container?.appendSearch(text)
+            return
+        }
         val ic = currentInputConnection ?: return
         ic.deleteSurroundingText(1, 0)
         ic.commitText(text, 1)
@@ -183,6 +234,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onBackspace() {
         val ic = currentInputConnection ?: return
+        if (!passwordField && container?.isSearchPanelOpen() == true) {
+            container?.deleteSearchChar()
+            return
+        }
         ic.deleteSurroundingText(1, 0)
         pendingUndo = null
         container?.hideUndo()
@@ -190,6 +245,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onDeleteWord() {
+        if (!passwordField && container?.isSearchPanelOpen() == true) {
+            container?.clearSearchText()
+            return
+        }
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(1000, 0)?.toString() ?: return
         if (before.isEmpty()) return
@@ -210,6 +269,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         if (passwordField) {
             ic.commitText(" ", 1)
+            return
+        }
+        if (container?.isSearchPanelOpen() == true) {
+            container?.appendSearch(" ")
             return
         }
         val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
@@ -264,6 +327,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onEnter() {
+        if (!passwordField && container?.isSearchPanelOpen() == true) {
+            container?.closeSearchPanel()
+            return
+        }
         val ic = currentInputConnection ?: return
         resetShift()
         val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
@@ -279,6 +346,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onCursorWord(direction: Int) {
+        if (!passwordField && container?.isSearchPanelOpen() == true) return
         val ic = currentInputConnection ?: return
         val keyCode = if (direction < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
         val meta = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
@@ -322,12 +390,172 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         currentLanguage = next
         prefs.currentLanguage = next
         container?.updateLanguageLabel(next)
+        container?.setGlideWords(dictionaryWords[next] ?: emptyList())
         subtypeSyncedLanguage = next
         updateSubtype(next)
         pendingUndo = null
         container?.hideUndo()
         refreshSuggestions()
         Toast.makeText(this, "Language: ${languageName(next)}", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onGlideWord(word: String) {
+        if (passwordField || word.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        ic.deleteSurroundingText(1, 0)
+        ic.commitText("$word ", 1)
+        pendingUndo = null
+        container?.hideUndo()
+        learnAndPersist(word)
+        refreshSuggestions()
+    }
+
+    override fun onClipboardPaste(text: String) {
+        if (passwordField || text.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        resetShift()
+        pendingUndo = null
+        container?.hideUndo()
+        refreshSuggestions()
+    }
+
+    override fun onClipboardPin(text: String) {
+        if (passwordField) return
+        clipboardHelper.togglePinned(text)
+        container?.updateClipboard(clipboardHelper.history())
+    }
+
+    override fun onClipboardDelete(text: String) {
+        if (passwordField) return
+        clipboardHelper.delete(text)
+        container?.updateClipboard(clipboardHelper.history())
+    }
+
+    override fun onGifSearch(query: String) {
+        if (passwordField) return
+        val requestId = ++gifRequestId
+        GifProvider.search(query) { results, error ->
+            mainHandler.post {
+                if (requestId != gifRequestId || passwordField) return@post
+                container?.setGifResults(results ?: emptyList(), error)
+            }
+        }
+    }
+
+    override fun onGifSelected(url: String) {
+        if (passwordField) return
+        val ic = currentInputConnection ?: return
+        val committed = try {
+            val info = InputContentInfo(
+                Uri.parse(url),
+                ClipDescription("GIF", arrayOf("image/gif"))
+            )
+            ic.commitContent(
+                info,
+                InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+                null
+            )
+        } catch (e: Exception) {
+            false
+        }
+        if (!committed) ic.commitText(url, 1)
+        resetShift()
+        pendingUndo = null
+        container?.hideUndo()
+        refreshSuggestions()
+    }
+
+    override fun onResultCommit(text: String) {
+        if (passwordField) return
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        resetShift()
+        pendingUndo = null
+        container?.hideUndo()
+        refreshSuggestions()
+    }
+
+    override fun onMicPressed() {
+        if (passwordField) return
+        if (!VoiceInput.hasPermission(this)) {
+            Toast.makeText(
+                this,
+                "Microphone permission not granted. Enable it in Ritmada settings.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        voiceInput.start(voiceLocale(currentLanguage))
+        Toast.makeText(this, "Listening...", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onTranslatePressed() {
+        translateCurrentInput()
+    }
+
+    override fun onTranslateTargetCycle() {
+        if (passwordField) return
+        val index = TRANSLATE_TARGETS.indexOf(prefs.translateTarget)
+        val next = if (index >= 0) {
+            TRANSLATE_TARGETS[(index + 1) % TRANSLATE_TARGETS.size]
+        } else {
+            TRANSLATE_TARGETS.first()
+        }
+        prefs.translateTarget = next
+        container?.updateTranslateTarget(next)
+        Toast.makeText(this, "Translate target: $next", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun commitVoiceResult(text: String) {
+        if (passwordField || text.isBlank()) return
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        resetShift()
+        pendingUndo = null
+        container?.hideUndo()
+        refreshSuggestions()
+    }
+
+    private fun translateCurrentInput() {
+        if (passwordField) return
+        val ic = currentInputConnection ?: return
+        val selected = ic.getSelectedText(0)?.toString().orEmpty()
+        val fromSelection = selected.isNotEmpty()
+        val source = if (fromSelection) {
+            selected
+        } else {
+            ic.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
+        }
+        if (source.isBlank()) {
+            Toast.makeText(this, "Nothing to translate", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val target = prefs.translateTarget
+        TranslateHelper.translate(source, target) { translated, error ->
+            mainHandler.post {
+                if (passwordField) return@post
+                if (error != null) {
+                    Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                if (translated.isNullOrEmpty()) {
+                    Toast.makeText(this, "Translation failed", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val connection = currentInputConnection ?: return@post
+                if (fromSelection) {
+                    connection.commitText(translated, 1)
+                } else {
+                    connection.deleteSurroundingText(source.length, 0)
+                    connection.commitText(translated, 1)
+                }
+                resetShift()
+                pendingUndo = null
+                container?.hideUndo()
+                refreshSuggestions()
+            }
+        }
     }
 
     private fun updateSubtype(language: String) {
@@ -354,7 +582,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun refreshSuggestions() {
         val view = container ?: return
-        if (passwordField) {
+        if (passwordField || view.isSearchPanelOpen()) {
             view.setSuggestions(emptyList())
             return
         }
@@ -409,8 +637,20 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         }
     }
 
+    private fun voiceLocale(language: String): String {
+        return when (language) {
+            "pcm" -> "en-NG"
+            "yo" -> "yo-NG"
+            "ha" -> "ha-NG"
+            "ig" -> "ig-NG"
+            else -> "en-US"
+        }
+    }
+
     companion object {
         private const val TAG = "KeyboardService"
         private val SUPPORTED_LANGUAGES = listOf("en", "pcm", "yo", "ha", "ig")
+        private val TRANSLATE_TARGETS =
+            listOf("English", "Hinglish", "Pidgin", "Yoruba", "Hausa", "Igbo", "French", "Arabic")
     }
 }

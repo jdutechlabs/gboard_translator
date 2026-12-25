@@ -135,6 +135,24 @@ object EmojiData {
         )
     )
 
+    private val allEmojis: List<EmojiItem> by lazy {
+        categories.flatMap { it.emojis }
+    }
+
+    fun search(query: String, limit: Int = 24): List<EmojiItem> {
+        val tokens = query.trim().lowercase()
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return allEmojis.take(limit)
+        return allEmojis.asSequence()
+            .filter { item ->
+                val haystack = (item.keywords + " " + item.emoji).lowercase()
+                tokens.all { haystack.contains(it) }
+            }
+            .take(limit)
+            .toList()
+    }
+
     private fun items(vararg pairs: Pair<String, String>): List<EmojiItem> {
         return pairs.map { EmojiItem(it.first, it.second) }
     }
