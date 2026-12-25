@@ -546,9 +546,26 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
                     return@post
                 }
                 val connection = currentInputConnection ?: return@post
+                if (connection !== ic) return@post
                 if (fromSelection) {
+                    if (connection.getSelectedText(0)?.toString() != source) {
+                        Toast.makeText(
+                            this,
+                            "Text changed before translation finished. Try again.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@post
+                    }
                     connection.commitText(translated, 1)
                 } else {
+                    if (connection.getTextBeforeCursor(source.length, 0)?.toString() != source) {
+                        Toast.makeText(
+                            this,
+                            "Text changed before translation finished. Try again.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@post
+                    }
                     connection.deleteSurroundingText(source.length, 0)
                     connection.commitText(translated, 1)
                 }

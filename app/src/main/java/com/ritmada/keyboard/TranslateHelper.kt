@@ -34,10 +34,6 @@ object TranslateHelper {
             return
         }
 
-        val systemPrompt = "Translate into $target. Hinglish is Hindi written in Latin script — " +
-            "translate the meaning naturally. If already in $target, translate to English. " +
-            "Output ONLY the translation, no quotes, no explanation."
-
         val payload = try {
             JSONObject()
                 .put("model", MODEL)
@@ -46,7 +42,12 @@ object TranslateHelper {
                 .put(
                     "messages",
                     JSONArray()
-                        .put(JSONObject().put("role", "system").put("content", systemPrompt))
+                        .put(
+                            JSONObject().put(
+                                "role",
+                                "system"
+                            ).put("content", systemPrompt(target))
+                        )
                         .put(JSONObject().put("role", "user").put("content", text))
                 )
                 .toString()
@@ -74,7 +75,13 @@ object TranslateHelper {
             override fun onResponse(call: Call, response: Response) {
                 response.use { resp ->
                     if (!resp.isSuccessful) {
-                        callback(null, "Translation failed (${resp.code})")
+                        val message = when (resp.code) {
+                            401, 403 -> "Translation unavailable. Check the API key configuration."
+                            429 -> "Translation is busy. Please wait a moment and try again."
+                            in 500..599 -> "Translation service is temporarily unavailable."
+                            else -> "Translation failed (${resp.code}). Please try again."
+                        }
+                        callback(null, message)
                         return
                     }
                     val body = resp.body?.string()
@@ -100,5 +107,26 @@ object TranslateHelper {
                 }
             }
         })
+    }
+
+    internal fun systemPrompt(target: String): String {
+        val instructions = when (target) {
+            "English" ->
+                "Translate Hindi, including Hinglish written in Latin letters, into natural, " +
+                    "fluent English. Detect the source language automatically."
+            "Hinglish" ->
+                "Translate into natural, conversational Hinglish: Hindi-English code-switching " +
+                    "as commonly spoken in India. For English input, render the meaning in " +
+                    "Hinglish; for Hindi or Hinglish input, keep it natural Hinglish. Write all " +
+                    "Hindi in Latin/Roman letters only, never Devanagari. Prefer everyday " +
+                    "phrasing over word-for-word translation."
+            else ->
+                "Detect the source language automatically and translate into $target using " +
+                    "natural, fluent phrasing."
+        }
+        return "$instructions Preserve meaning, tone, names, numbers, punctuation, and line " +
+            "breaks. If the text is already in the requested output language, keep it in that " +
+            "language rather than switching languages. Output only the translation, with no " +
+            "quotes, labels, or explanation."
     }
 }

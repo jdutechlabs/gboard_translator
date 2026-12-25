@@ -291,6 +291,15 @@ class SettingsActivity : Activity() {
             }
         }
         root.addView(targetSpinner)
+        root.addView(TextView(this).apply {
+            text = "Choose the output language. Choose Hinglish to turn English into natural " +
+                "Roman-script Hindi-English, or choose English to translate Hinglish into " +
+                "English. Select text before tapping Translate, or translate the text before " +
+                "the cursor."
+            textSize = 13f
+            setTextColor(0xFF555555.toInt())
+            setPadding(0, dp(4), 0, dp(8))
+        })
 
         root.addView(sectionLabel("Voice input"))
         val voiceStatus = TextView(this).apply {

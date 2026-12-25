@@ -401,7 +401,8 @@ class KeyboardContainer(
     }
 
     fun updateTranslateTarget(target: String) {
-        translateShortcut.contentDescription = "Translate to $target"
+        translateShortcut.contentDescription =
+            "Translate text to $target. Long-press to change the target language."
     }
 
     fun showUndo(label: String) {

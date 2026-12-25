@@ -41,10 +41,11 @@ emoji search, GIF search, themes, and keyboard layout controls.
   controls in the top-bar clipboard panel (history capped at 30 entries).
 - Voice input using Android `SpeechRecognizer`; grant microphone permission from settings
   and tap the mic shortcut on the keyboard.
-- Translation with Groq chat completions (`openai/gpt-oss-120b`) including Hinglish-aware
-  prompting. Tap the globe shortcut to translate the selected text (or text before the
-  cursor); long-press it to cycle the target language. The target can also be chosen in
-  settings.
+- Translation with Groq chat completions (`openai/gpt-oss-120b`) and source-aware prompts.
+  Choose **Hinglish** to translate English into natural Hindi-English written in Latin
+  letters, or choose **English** to translate Hinglish into English. Tap the globe shortcut
+  to translate selected text (or text before the cursor); long-press it to cycle the target
+  language. The target can also be chosen in settings.
 - Emoji search panel with keyword filtering, plus GIF search using Tenor v2. Selecting a
   GIF commits it as image content when supported by the editor, otherwise inserts its URL.
 
