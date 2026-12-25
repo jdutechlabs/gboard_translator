@@ -120,7 +120,7 @@ class KeyboardInputTest {
 
     @Test
     fun spaceAutocorrectPreservesCapitalizationAndShortWords() {
-        fake.text = "Helo"
+        fake.text = "Helllo"
         fake.cursor = fake.text.length
         service.onSpace()
         assertEquals("Hello ", fake.text)
