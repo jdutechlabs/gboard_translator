@@ -2,7 +2,6 @@ package com.ritmada.keyboard
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -18,7 +17,9 @@ class KeyboardView(context: Context) : View(context) {
 
     interface Listener {
         fun onTextCommit(text: String)
+        fun onReplaceLastChar(text: String)
         fun onShift()
+        fun onResetShift()
         fun onBackspace()
         fun onDeleteWord()
         fun onSpace()
@@ -30,8 +31,13 @@ class KeyboardView(context: Context) : View(context) {
     var soundEnabled: Boolean = true
     var hapticsEnabled: Boolean = true
 
+    private var theme: KeyboardTheme = Themes.DARK
     private var shift: Boolean = false
-    private var layout: List<List<Key>> = KeyboardLayout.qwerty(false)
+    private var page: KeyboardPage = KeyboardPage.LETTERS
+    private var numberRow: Boolean = false
+    private var emojiCategory: Int = 0
+    private var layout: List<List<Key>> =
+        KeyboardLayout.build(KeyboardPage.LETTERS, false, false, 0)
     private var hits: List<Hit> = emptyList()
 
     private val pointers = mutableMapOf<Int, PointerState>()
@@ -39,21 +45,17 @@ class KeyboardView(context: Context) : View(context) {
 
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
-    private val popupPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(62, 62, 62)
-    }
+    private val popupPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val popupTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
 
     init {
-        setBackgroundColor(Color.rgb(26, 26, 26))
+        setBackgroundColor(theme.background)
         isFocusable = false
         isFocusableInTouchMode = false
     }
@@ -69,23 +71,51 @@ class KeyboardView(context: Context) : View(context) {
         var lastY: Float
     ) {
         var repeatRunnable: Runnable? = null
+        var longPressRunnable: Runnable? = null
+        var longPressActive: Boolean = false
+        var longPressOptions: List<String> = emptyList()
         var wordDeleted: Boolean = false
     }
 
     fun setShift(shift: Boolean) {
         if (this.shift == shift) return
         this.shift = shift
-        layout = KeyboardLayout.qwerty(shift)
-        if (width > 0 && height > 0) computeHits()
+        rebuildLayout()
+    }
+
+    fun setNumberRow(enabled: Boolean) {
+        if (this.numberRow == enabled) return
+        this.numberRow = enabled
+        rebuildLayout()
+    }
+
+    fun setTheme(theme: KeyboardTheme) {
+        this.theme = theme
+        setBackgroundColor(theme.background)
         invalidate()
     }
 
     fun cancelTouches() {
         pointers.values.forEach { state ->
             state.repeatRunnable?.let { handler.removeCallbacks(it) }
+            state.longPressRunnable?.let { handler.removeCallbacks(it) }
         }
         pointers.clear()
         invalidate()
+    }
+
+    private fun rebuildLayout() {
+        layout = KeyboardLayout.build(page, shift, numberRow, emojiCategory)
+        if (width > 0 && height > 0) computeHits()
+        invalidate()
+    }
+
+    private fun switchPage(newPage: KeyboardPage) {
+        val wasShift = shift
+        shift = false
+        if (wasShift) listener?.onResetShift()
+        page = newPage
+        rebuildLayout()
     }
 
     override fun onDetachedFromWindow() {
@@ -192,6 +222,9 @@ class KeyboardView(context: Context) : View(context) {
                     state.lastY = y
                     val dx = x - state.startX
                     val dy = y - state.startY
+                    if (state.longPressActive) {
+                        invalidate()
+                    }
                     if (state.hit.key.action == KeyAction.BACKSPACE) {
                         if (dx < -swipeThreshold() && abs(dx) > abs(dy) && !state.wordDeleted) {
                             state.wordDeleted = true
@@ -226,6 +259,7 @@ class KeyboardView(context: Context) : View(context) {
             KeyAction.CHAR -> {
                 listener?.onTextCommit(key.code)
                 feedback()
+                scheduleLongPress(state, key)
             }
 
             KeyAction.SHIFT -> {
@@ -247,11 +281,59 @@ class KeyboardView(context: Context) : View(context) {
                 listener?.onEnter()
                 feedback()
             }
+
+            KeyAction.PAGE_SYMBOLS -> {
+                switchPage(KeyboardPage.SYMBOLS)
+                feedback()
+            }
+
+            KeyAction.PAGE_LETTERS -> {
+                switchPage(KeyboardPage.LETTERS)
+                feedback()
+            }
+
+            KeyAction.PAGE_EMOJI -> {
+                switchPage(KeyboardPage.EMOJI)
+                feedback()
+            }
+
+            KeyAction.EMOJI_CATEGORY -> {
+                val requested = key.code.toIntOrNull() ?: 0
+                emojiCategory = requested.coerceIn(0, EmojiData.categories.size - 1)
+                rebuildLayout()
+                feedback()
+            }
         }
+    }
+
+    private fun scheduleLongPress(state: PointerState, key: Key) {
+        val options = key.longPressLabels
+        if (options.isEmpty()) return
+        state.longPressOptions = options
+        val runnable = Runnable {
+            if (pointers[state.pointerId] === state) {
+                state.longPressActive = true
+                if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                invalidate()
+            }
+        }
+        state.longPressRunnable = runnable
+        handler.postDelayed(runnable, 350L)
     }
 
     private fun handleUp(state: PointerState) {
         state.repeatRunnable?.let { handler.removeCallbacks(it) }
+        state.longPressRunnable?.let { handler.removeCallbacks(it) }
+        if (state.longPressActive && state.longPressOptions.isNotEmpty()) {
+            val rects = popupOptionRects(state.hit.rect, state.longPressOptions.size)
+            for (i in rects.indices) {
+                if (rects[i].contains(state.lastX, state.lastY)) {
+                    listener?.onReplaceLastChar(state.longPressOptions[i])
+                    feedback()
+                    break
+                }
+            }
+        }
         val key = state.hit.key
         val dx = state.lastX - state.startX
         val dy = state.lastY - state.startY
@@ -306,7 +388,11 @@ class KeyboardView(context: Context) : View(context) {
             drawKey(canvas, hit, pressed)
         }
         for (state in pointers.values) {
-            drawPopup(canvas, state.hit.key, state.hit.rect)
+            if (state.longPressActive && state.longPressOptions.isNotEmpty()) {
+                drawLongPressRow(canvas, state)
+            } else {
+                drawPopup(canvas, state.hit.key, state.hit.rect)
+            }
         }
     }
 
@@ -314,16 +400,28 @@ class KeyboardView(context: Context) : View(context) {
         val rect = hit.rect
         val key = hit.key
         val isAction = key.action != KeyAction.CHAR
-        if (pressed) {
-            keyPaint.color = Color.rgb(84, 84, 84)
-        } else if (key.action == KeyAction.SHIFT && shift) {
-            keyPaint.color = Color.rgb(46, 125, 50)
-        } else {
-            keyPaint.color = if (isAction) Color.rgb(38, 38, 38) else Color.rgb(47, 47, 47)
+        val shiftActive = key.action == KeyAction.SHIFT && shift
+        val categorySelected = key.action == KeyAction.EMOJI_CATEGORY &&
+            key.code.toIntOrNull() == emojiCategory
+        keyPaint.color = when {
+            pressed -> theme.keyPressed
+            shiftActive || categorySelected -> theme.accent
+            isAction -> theme.actionKey
+            else -> theme.key
         }
         val radius = dp(8f)
         canvas.drawRoundRect(rect, radius, radius, keyPaint)
-        textPaint.textSize = if (isAction) rect.height() * 0.34f else rect.height() * 0.42f
+        textPaint.color = if (shiftActive || categorySelected) {
+            0xFFFFFFFF.toInt()
+        } else {
+            theme.text
+        }
+        textPaint.textSize = when {
+            key.action == KeyAction.EMOJI_CATEGORY -> rect.height() * 0.24f
+            page == KeyboardPage.EMOJI && key.action == KeyAction.CHAR -> rect.height() * 0.45f
+            isAction -> rect.height() * 0.34f
+            else -> rect.height() * 0.42f
+        }
         val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(key.label, rect.centerX(), baseline, textPaint)
     }
@@ -335,10 +433,50 @@ class KeyboardView(context: Context) : View(context) {
         val top = (keyRect.top - popupHeight - dp(6f)).coerceAtLeast(dp(2f))
         val rect = RectF(centerX - popupWidth / 2f, top, centerX + popupWidth / 2f, top + popupHeight)
         val radius = dp(10f)
+        popupPaint.color = theme.popup
         canvas.drawRoundRect(rect, radius, radius, popupPaint)
+        popupTextPaint.color = theme.popupText
         popupTextPaint.textSize = popupHeight * 0.5f
         val baseline = rect.centerY() - (popupTextPaint.descent() + popupTextPaint.ascent()) / 2f
         canvas.drawText(key.label, rect.centerX(), baseline, popupTextPaint)
+    }
+
+    private fun drawLongPressRow(canvas: Canvas, state: PointerState) {
+        val rects = popupOptionRects(state.hit.rect, state.longPressOptions.size)
+        val radius = dp(8f)
+        for (i in rects.indices) {
+            val rect = rects[i]
+            val hovered = rect.contains(state.lastX, state.lastY)
+            popupPaint.color = if (hovered) theme.accent else theme.popup
+            canvas.drawRoundRect(rect, radius, radius, popupPaint)
+            popupTextPaint.color = if (hovered) 0xFFFFFFFF.toInt() else theme.popupText
+            popupTextPaint.textSize = minOf(rect.height() * 0.45f, rect.width() * 0.55f)
+            val baseline = rect.centerY() -
+                (popupTextPaint.descent() + popupTextPaint.ascent()) / 2f
+            canvas.drawText(state.longPressOptions[i], rect.centerX(), baseline, popupTextPaint)
+        }
+    }
+
+    private fun popupOptionRects(keyRect: RectF, count: Int): List<RectF> {
+        if (count <= 0) return emptyList()
+        val baseWidth = dp(42f)
+        val baseGap = dp(4f)
+        val totalWidth = baseWidth * count + baseGap * (count - 1)
+        val availableWidth = (width - dp(8f)).coerceAtLeast(dp(40f))
+        val scale = if (totalWidth > availableWidth) availableWidth / totalWidth else 1f
+        val boxWidth = baseWidth * scale
+        val gap = baseGap * scale
+        val actualWidth = boxWidth * count + gap * (count - 1)
+        val leftLimit = dp(4f)
+        val maxStart = (width - dp(4f) - actualWidth).coerceAtLeast(leftLimit)
+        val startX = (keyRect.centerX() - actualWidth / 2f).coerceIn(leftLimit, maxStart)
+        val top = (keyRect.top - dp(44f) - dp(8f)).coerceAtLeast(dp(2f))
+        val rects = ArrayList<RectF>(count)
+        for (i in 0 until count) {
+            val left = startX + i * (boxWidth + gap)
+            rects.add(RectF(left, top, left + boxWidth, top + dp(44f)))
+        }
+        return rects
     }
 
     private fun swipeThreshold(): Float = dp(36f)

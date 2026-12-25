@@ -21,9 +21,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         shift = false
         val view = KeyboardContainer(this, prefs, this)
         container = view
+        view.applyPreferences()
         view.setShift(false)
-        view.keyboardView.soundEnabled = prefs.soundEnabled
-        view.keyboardView.hapticsEnabled = prefs.vibrationEnabled
         view.setPasswordMode(passwordField)
         return view
     }
@@ -31,6 +30,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         passwordField = isPasswordField(info)
+        container?.applyPreferences()
         container?.setPasswordMode(passwordField)
         shift = false
         container?.setShift(false)
@@ -74,6 +74,17 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onShift() {
         shift = !shift
         container?.setShift(shift)
+    }
+
+    override fun onResetShift() {
+        shift = false
+        container?.setShift(false)
+    }
+
+    override fun onReplaceLastChar(text: String) {
+        val ic = currentInputConnection ?: return
+        ic.deleteSurroundingText(1, 0)
+        ic.commitText(text, 1)
     }
 
     override fun onBackspace() {

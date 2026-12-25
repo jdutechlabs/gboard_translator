@@ -1,51 +1,60 @@
-# R Translator — GBoard-style Translator IME
+# Ritmada Keyboard
 
-A custom Android soft keyboard (InputMethodService) written in Kotlin. It shows a
-QWERTY layout with a top bar containing a target-language cycler and a TRANSLATE
-key. Tapping TRANSLATE reads the text before the cursor directly through
-`InputConnection`, sends it to Groq chat completions (`openai/gpt-oss-120b`,
-Hinglish-aware prompt), and replaces the field text in place. No app switching
-and no clipboard involved.
+Ritmada Keyboard is a custom Android soft keyboard (IME) written in Kotlin. It is
+built for fast everyday typing with a Gboard-inspired layout, multi-touch input,
+long-press accents and symbols, symbols and emoji pages, themes, an optional
+number row, adjustable height, and one-handed left/right alignment.
+
+## Current features (Phase 2)
+
+- QWERTY layout with shift, backspace, space, enter, and multi-touch support.
+- Commit on key down, key press popup preview, nearest-key gap hit testing,
+  optional click sound and haptic feedback.
+- Long-press letter accents/symbols popup row.
+- Long-press delete repeats and deletes a word; swipe left on delete removes
+  the previous word; swipe space left/right moves the cursor by word.
+- Symbols page (`?123`) and emoji page with categories.
+- Number row toggle.
+- Light and dark themes plus three custom preset color sets (`ocean`, `sunset`,
+  `forest`).
+- Adjustable keyboard height (200–360 dp) and one-handed left/right offset.
+- Top bar with suggestion slots and clipboard, mic, and settings shortcuts.
+- Basic typing works fully offline.
+
+## Floating mode
+
+Floating keyboard mode is not implemented. The keyboard remains docked; the
+adjustable height and one-handed left/right offset controls in the app settings
+cover compact and one-handed use without requiring overlay permission.
 
 ## Build on GitHub Actions
 
 1. Push this repository to GitHub.
 2. Open the **Actions** tab and wait for the `build-apk` workflow to finish.
-3. Download the `translator-ime-debug` artifact — it contains `app-debug.apk`.
+3. Open the latest run, download the `ritmada-keyboard-debug` artifact, unzip
+   it, and install `app-debug.apk`.
 
-## Set the GROQ_KEY secret
+## Install and enable
 
-In the repository go to **Settings → Secrets and variables → Actions**, create a
-new repository secret named `GROQ_KEY`, and paste your Groq API key as the value.
-The workflow passes it to Gradle as `-PGROQ_KEY="${GROQ_KEY}"`, which becomes
-`BuildConfig.GROQ_KEY`. The key is never hardcoded in source.
+1. Install `app-debug.apk` on the phone (allow install from unknown sources if
+   prompted).
+2. Go to **Settings → System → Languages & input → On-screen keyboard → Manage
+   keyboards**.
+3. Turn **Ritmada Keyboard** ON, then switch to it with the keyboard picker.
 
-## Install on your phone
+## Settings
 
-1. Copy `app-debug.apk` to the phone and install it (allow install from unknown
-   sources if prompted).
-2. Go to **Settings → System → Languages & input → On-screen keyboard**.
-3. Enable **R Translator** and select it as the active keyboard.
+Open the Ritmada Keyboard app (or the top bar settings icon) to configure theme,
+keyboard height, number row, sound, vibration, and one-handed mode.
 
-## Usage
+## Secrets
 
-1. Pick the target language with the **→ &lt;lang&gt;** button (cycles through
-   English, Hinglish, Pidgin, Yoruba, French, Arabic).
-2. Type your text (for example Hinglish).
-3. Tap **TRANSLATE** — the text before the cursor is replaced in place with the
-   translation.
+- `GROQ_KEY` is required for translation support in a later update.
+- `GIF_KEY` is optional for GIF search in a later update.
+- Keys are supplied through GitHub repository secrets and Gradle properties;
+  no API keys are hardcoded in source.
 
-## Local fallback note
+## Privacy
 
-If `BuildConfig.GROQ_KEY` is empty (no `GROQ_KEY` provided at build time), the
-translate button produces no replacement text and a warning is logged without any
-key. Rebuild with `-PGROQ_KEY=...` to enable translation, for example:
-
-```
-gradle :app:assembleDebug -PGROQ_KEY="your-key-here"
-```
-
-## Add languages
-
-Edit the `targets` list in
-`app/src/main/java/com/ritmada/translatorime/TranslatorIME.kt` and rebuild.
+Basic typing requires no network access. Password fields never trigger
+learning, suggestions, clipboard access, translation, or voice capture.
