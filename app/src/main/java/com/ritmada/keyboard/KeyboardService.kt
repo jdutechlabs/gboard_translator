@@ -1,39 +1,81 @@
 package com.ritmada.keyboard
 
 import android.inputmethodservice.InputMethodService
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.InputMethodSubtype
+import android.widget.Toast
 
 class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private lateinit var prefs: Prefs
+    private lateinit var engine: SuggestionEngine
     private var container: KeyboardContainer? = null
     private var shift: Boolean = false
     private var passwordField: Boolean = false
+    private var currentLanguage: String = "en"
+    private var subtypeSyncedLanguage: String = ""
+    private var pendingUndo: UndoState? = null
+
+    private data class UndoState(val original: String, val corrected: String)
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        engine = SuggestionEngine()
+        loadDictionaries()
+        currentLanguage = prefs.currentLanguage
+    }
+
+    private fun loadDictionaries() {
+        for (language in SUPPORTED_LANGUAGES) {
+            try {
+                assets.open("dict/$language.txt").bufferedReader().use { reader ->
+                    engine.loadWords(language, reader.readLines())
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to load dictionary for $language", e)
+            }
+        }
+    }
+
+    private fun syncPersonalDictionary() {
+        for (language in SUPPORTED_LANGUAGES) {
+            engine.setPersonalWords(prefs.personalDictionary(language), language)
+        }
     }
 
     override fun onCreateInputView(): View {
         shift = false
+        currentLanguage = prefs.currentLanguage
         val view = KeyboardContainer(this, prefs, this)
         container = view
         view.applyPreferences()
         view.setShift(false)
         view.setPasswordMode(passwordField)
+        if (passwordField) view.setSuggestions(emptyList()) else refreshSuggestions()
         return view
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         passwordField = isPasswordField(info)
+        currentLanguage = prefs.currentLanguage
         container?.applyPreferences()
         container?.setPasswordMode(passwordField)
+        syncPersonalDictionary()
         shift = false
         container?.setShift(false)
+        pendingUndo = null
+        container?.hideUndo()
+        if (currentLanguage != subtypeSyncedLanguage) {
+            subtypeSyncedLanguage = currentLanguage
+            updateSubtype(currentLanguage)
+        }
+        if (passwordField) container?.setSuggestions(emptyList()) else refreshSuggestions()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -64,11 +106,63 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onTextCommit(text: String) {
-        currentInputConnection?.commitText(text, 1)
-        if (shift) {
-            shift = false
-            container?.setShift(false)
+        val ic = currentInputConnection
+        if (ic == null) {
+            resetShift()
+            return
         }
+        if (passwordField) {
+            ic.commitText(text, 1)
+            resetShift()
+            container?.setSuggestions(emptyList())
+            return
+        }
+        if (text.length == 1 && isFinalizerPunctuation(text[0])) {
+            handlePunctuation(text[0])
+            return
+        }
+        var toCommit = text
+        if (toCommit.length == 1 && toCommit[0].isLetter()) {
+            val before = ic.getTextBeforeCursor(8, 0)?.toString().orEmpty()
+            if (toCommit[0].isLowerCase() && engine.shouldAutoCapitalize(before)) {
+                toCommit = toCommit[0].uppercaseChar().toString()
+            }
+        }
+        ic.commitText(toCommit, 1)
+        resetShift()
+        pendingUndo = null
+        container?.hideUndo()
+        refreshSuggestions()
+    }
+
+    private fun handlePunctuation(punctuation: Char) {
+        val ic = currentInputConnection ?: return
+        pendingUndo = null
+        container?.hideUndo()
+        val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
+        val word = currentWord(before)
+        if (word.isNotEmpty()) {
+            val result = engine.autocorrect(word, currentLanguage)
+            if (result.undoToken != null && result.word != word) {
+                ic.deleteSurroundingText(word.length, 0)
+                ic.commitText(result.word, 1)
+                pendingUndo = UndoState(result.undoToken, result.word)
+                container?.showUndo("Undo")
+                learnAndPersist(result.word)
+            } else {
+                learnAndPersist(word)
+            }
+        }
+        ic.commitText(punctuation.toString(), 1)
+        resetShift()
+        refreshSuggestions()
+    }
+
+    override fun onReplaceLastChar(text: String) {
+        val ic = currentInputConnection ?: return
+        ic.deleteSurroundingText(1, 0)
+        ic.commitText(text, 1)
+        if (!passwordField) refreshSuggestions()
     }
 
     override fun onShift() {
@@ -77,18 +171,22 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onResetShift() {
-        shift = false
-        container?.setShift(false)
+        resetShift()
     }
 
-    override fun onReplaceLastChar(text: String) {
-        val ic = currentInputConnection ?: return
-        ic.deleteSurroundingText(1, 0)
-        ic.commitText(text, 1)
+    private fun resetShift() {
+        if (shift) {
+            shift = false
+            container?.setShift(false)
+        }
     }
 
     override fun onBackspace() {
-        currentInputConnection?.deleteSurroundingText(1, 0)
+        val ic = currentInputConnection ?: return
+        ic.deleteSurroundingText(1, 0)
+        pendingUndo = null
+        container?.hideUndo()
+        if (!passwordField) refreshSuggestions()
     }
 
     override fun onDeleteWord() {
@@ -103,14 +201,71 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
             if (lastSpace < 0) before.length else before.length - (lastSpace + 1)
         }
         if (count > 0) ic.deleteSurroundingText(count, 0)
+        pendingUndo = null
+        container?.hideUndo()
+        if (!passwordField) refreshSuggestions()
     }
 
     override fun onSpace() {
-        currentInputConnection?.commitText(" ", 1)
+        val ic = currentInputConnection ?: return
+        if (passwordField) {
+            ic.commitText(" ", 1)
+            return
+        }
+        val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
+        val doubleReplacement = engine.doubleSpaceReplacement(before)
+        if (doubleReplacement != null) {
+            ic.deleteSurroundingText(1, 0)
+            ic.commitText(doubleReplacement, 1)
+            pendingUndo = null
+            container?.hideUndo()
+            refreshSuggestions()
+            return
+        }
+        val word = currentWord(before)
+        if (word.isNotEmpty()) {
+            val shortcut = engine.expandShortcut(word, prefs.shortcuts())
+            if (shortcut != null) {
+                ic.deleteSurroundingText(word.length, 0)
+                ic.commitText(shortcut, 1)
+                ic.commitText(" ", 1)
+                pendingUndo = null
+                container?.hideUndo()
+                refreshSuggestions()
+                return
+            }
+            val result = engine.autocorrect(word, currentLanguage)
+            var finalWord = word
+            if (result.undoToken != null && result.word != word) {
+                ic.deleteSurroundingText(word.length, 0)
+                ic.commitText(result.word, 1)
+                pendingUndo = UndoState(result.undoToken, result.word)
+                container?.showUndo("Undo")
+                finalWord = result.word
+            } else {
+                pendingUndo = null
+                container?.hideUndo()
+            }
+            learnAndPersist(finalWord)
+            ic.commitText(" ", 1)
+            refreshSuggestions()
+            return
+        }
+        pendingUndo = null
+        container?.hideUndo()
+        ic.commitText(" ", 1)
+        refreshSuggestions()
+    }
+
+    private fun learnAndPersist(word: String) {
+        if (word.isEmpty() || passwordField) return
+        engine.learnWord(word, currentLanguage)
+        prefs.addPersonalWord(currentLanguage, word)
     }
 
     override fun onEnter() {
         val ic = currentInputConnection ?: return
+        resetShift()
         val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
             ?: EditorInfo.IME_ACTION_NONE
         if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
@@ -118,6 +273,9 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         } else {
             ic.commitText("\n", 1)
         }
+        pendingUndo = null
+        container?.hideUndo()
+        if (!passwordField) refreshSuggestions()
     }
 
     override fun onCursorWord(direction: Int) {
@@ -126,5 +284,133 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         val meta = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
         ic.sendKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
         ic.sendKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta))
+    }
+
+    override fun onRemovePersonalWord(word: String) {
+        if (passwordField) return
+        engine.removePersonalWord(word, currentLanguage)
+        prefs.removePersonalWord(currentLanguage, word)
+        refreshSuggestions()
+    }
+
+    override fun onUndoAutocorrect() {
+        val undo = pendingUndo ?: return
+        pendingUndo = null
+        container?.hideUndo()
+        if (passwordField) return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
+        val index = before.lastIndexOf(undo.corrected)
+        if (index >= 0) {
+            val trailing = before.substring(index + undo.corrected.length)
+            val validTrailing = trailing.length <= 3 &&
+                trailing.all { it.isWhitespace() || !it.isLetterOrDigit() }
+            if (validTrailing) {
+                ic.deleteSurroundingText(undo.corrected.length + trailing.length, 0)
+                ic.commitText(undo.original + trailing, 1)
+            }
+        }
+        refreshSuggestions()
+    }
+
+    override fun onCycleLanguage() {
+        val enabled = SUPPORTED_LANGUAGES
+            .filter { it in prefs.languagesEnabled }
+            .ifEmpty { SUPPORTED_LANGUAGES }
+        val index = enabled.indexOf(currentLanguage)
+        val next = enabled[(index + 1) % enabled.size]
+        currentLanguage = next
+        prefs.currentLanguage = next
+        container?.updateLanguageLabel(next)
+        subtypeSyncedLanguage = next
+        updateSubtype(next)
+        pendingUndo = null
+        container?.hideUndo()
+        refreshSuggestions()
+        Toast.makeText(this, "Language: ${languageName(next)}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateSubtype(language: String) {
+        try {
+            val manager = getSystemService(InputMethodManager::class.java) ?: return
+            val token = window?.window?.attributes?.token ?: return
+            val locale = when (language) {
+                "pcm" -> "en_NG"
+                "yo" -> "yo_NG"
+                "ha" -> "ha_NG"
+                "ig" -> "ig_NG"
+                else -> "en_US"
+            }
+            val subtype = InputMethodSubtype.InputMethodSubtypeBuilder()
+                .setSubtypeLocale(locale)
+                .setSubtypeMode("keyboard")
+                .build()
+            val imeId = "$packageName/${KeyboardService::class.java.name}"
+            manager.setInputMethodAndSubtype(token, imeId, subtype)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to update subtype", e)
+        }
+    }
+
+    private fun refreshSuggestions() {
+        val view = container ?: return
+        if (passwordField) {
+            view.setSuggestions(emptyList())
+            return
+        }
+        val ic = currentInputConnection
+        if (ic == null) {
+            view.setSuggestions(emptyList())
+            return
+        }
+        val before = ic.getTextBeforeCursor(200, 0)?.toString().orEmpty()
+        val word = currentWord(before)
+        if (word.isNotEmpty()) {
+            view.setSuggestions(engine.suggestions(word, currentLanguage, 3))
+            return
+        }
+        val trimmedEnd = before.trimEnd()
+        val lastWord = currentWord(trimmedEnd)
+        if (lastWord.isNotEmpty() && before.isNotEmpty() && before.last().isWhitespace()) {
+            view.setSuggestions(engine.nextWords(lastWord, currentLanguage, 3))
+        } else {
+            view.setSuggestions(emptyList())
+        }
+    }
+
+    private fun currentWord(text: String): String {
+        if (text.isEmpty()) return ""
+        val last = text[text.length - 1]
+        if (!last.isLetterOrDigit() && last != '\'') return ""
+        var start = text.length
+        while (start > 0) {
+            val c = text[start - 1]
+            if (c.isLetterOrDigit() || c == '\'') {
+                start--
+            } else {
+                break
+            }
+        }
+        return text.substring(start)
+    }
+
+    private fun isFinalizerPunctuation(c: Char): Boolean {
+        return c == '.' || c == ',' || c == '!' || c == '?' || c == ';' || c == ':'
+    }
+
+    private fun languageName(code: String): String {
+        return when (code) {
+            "en" -> "English"
+            "pcm" -> "Pidgin"
+            "yo" -> "Yoruba"
+            "ha" -> "Hausa"
+            "ig" -> "Igbo"
+            else -> "English"
+        }
+    }
+
+    companion object {
+        private const val TAG = "KeyboardService"
+        private val SUPPORTED_LANGUAGES = listOf("en", "pcm", "yo", "ha", "ig")
     }
 }

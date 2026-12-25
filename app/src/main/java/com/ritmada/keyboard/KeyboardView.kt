@@ -25,6 +25,9 @@ class KeyboardView(context: Context) : View(context) {
         fun onSpace()
         fun onEnter()
         fun onCursorWord(direction: Int)
+        fun onRemovePersonalWord(word: String)
+        fun onUndoAutocorrect()
+        fun onCycleLanguage()
     }
 
     var listener: Listener? = null

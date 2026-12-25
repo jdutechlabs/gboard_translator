@@ -43,9 +43,16 @@ class Prefs(context: Context) {
         }
 
     var languagesEnabled: Set<String>
-        get() = sp.getStringSet("languages_enabled", null)?.toSet() ?: setOf("en")
+        get() = sp.getStringSet("languages_enabled", null)?.toSet()
+            ?: setOf("en", "pcm", "yo", "ha", "ig")
         set(value) {
             sp.edit().putStringSet("languages_enabled", value).apply()
+        }
+
+    var currentLanguage: String
+        get() = sp.getString("current_language", "en") ?: "en"
+        set(value) {
+            sp.edit().putString("current_language", value).apply()
         }
 
     var translateTarget: String

@@ -3,6 +3,8 @@ package com.ritmada.keyboard
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -15,9 +17,13 @@ class KeyboardContainer(
 ) : LinearLayout(context) {
 
     private val appContext: Context = context
+    private val handler = Handler(Looper.getMainLooper())
     private val topBar: LinearLayout
+    private val languageView: TextView
     private val suggestionViews: List<TextView>
     private val shortcutViews: List<TextView>
+    private val undoView: TextView
+    private var pendingUndoHide: Runnable? = null
     val keyboardView: KeyboardView
     private var passwordMode: Boolean = false
     private var oneHanded: String = "off"
@@ -30,6 +36,20 @@ class KeyboardContainer(
             orientation = HORIZONTAL
         }
 
+        languageView = TextView(appContext).apply {
+            text = "EN"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            isClickable = true
+            setOnClickListener { this@KeyboardContainer.listener.onCycleLanguage() }
+            setOnLongClickListener {
+                this@KeyboardContainer.listener.onCycleLanguage()
+                true
+            }
+        }
+        topBar.addView(languageView)
+
         suggestionViews = List(3) {
             TextView(appContext).apply {
                 layoutParams = LinearLayout.LayoutParams(
@@ -40,9 +60,19 @@ class KeyboardContainer(
                 textSize = 14f
                 gravity = Gravity.CENTER
                 maxLines = 1
+                isClickable = true
                 setOnClickListener {
-                    val text = text.toString()
-                    if (text.isNotEmpty()) this@KeyboardContainer.listener.onTextCommit(text)
+                    val value = text.toString()
+                    if (value.isNotEmpty()) this@KeyboardContainer.listener.onTextCommit(value)
+                }
+                setOnLongClickListener {
+                    val value = text.toString()
+                    if (value.isNotEmpty()) {
+                        this@KeyboardContainer.listener.onRemovePersonalWord(value)
+                        true
+                    } else {
+                        false
+                    }
                 }
             }.also { topBar.addView(it) }
         }
@@ -53,8 +83,27 @@ class KeyboardContainer(
         shortcutViews = listOf(clipboardShortcut, micShortcut, settingsShortcut)
         shortcutViews.forEach { topBar.addView(it) }
 
+        undoView = TextView(appContext).apply {
+            text = "Undo"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(6))
+            visibility = GONE
+            setOnClickListener {
+                hideUndo()
+                this@KeyboardContainer.listener.onUndoAutocorrect()
+            }
+        }
+
         addView(
             topBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        addView(
+            undoView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -85,13 +134,17 @@ class KeyboardContainer(
         oneHanded = prefs.oneHanded
         setKeyboardHeightDp(prefs.keyboardHeightDp)
         applyOneHanded(width)
+        updateLanguageLabel(prefs.currentLanguage)
     }
 
     private fun applyTheme(theme: KeyboardTheme) {
         setBackgroundColor(theme.background)
         topBar.setBackgroundColor(theme.topBar)
+        languageView.setTextColor(theme.topBarText)
         suggestionViews.forEach { it.setTextColor(theme.topBarText) }
         shortcutViews.forEach { it.setTextColor(theme.topBarText) }
+        undoView.setBackgroundColor(theme.accent)
+        undoView.setTextColor(0xFFFFFFFF.toInt())
         keyboardView.setTheme(theme)
     }
 
@@ -111,7 +164,7 @@ class KeyboardContainer(
         val margin = (limitWidth * 0.16f).toInt()
         val left = if (oneHanded == "right") margin else 0
         val right = if (oneHanded == "left") margin else 0
-        for (view in listOf(topBar, keyboardView)) {
+        for (view in listOf(topBar, undoView, keyboardView)) {
             val lp = view.layoutParams as? LinearLayout.LayoutParams ?: continue
             if (lp.leftMargin != left || lp.rightMargin != right) {
                 lp.leftMargin = left
@@ -150,6 +203,39 @@ class KeyboardContainer(
         appContext.startActivity(intent)
     }
 
+    fun setSuggestions(words: List<String>) {
+        suggestionViews.forEachIndexed { index, view ->
+            view.text = words.getOrElse(index) { "" }
+        }
+    }
+
+    fun updateLanguageLabel(language: String) {
+        val label = when (language) {
+            "en" -> "EN"
+            "pcm" -> "PCM"
+            "yo" -> "YO"
+            "ha" -> "HA"
+            "ig" -> "IG"
+            else -> language.uppercase()
+        }
+        languageView.text = label
+    }
+
+    fun showUndo(label: String) {
+        pendingUndoHide?.let { handler.removeCallbacks(it) }
+        undoView.text = label
+        undoView.visibility = VISIBLE
+        val runnable = Runnable { hideUndo() }
+        pendingUndoHide = runnable
+        handler.postDelayed(runnable, 3000L)
+    }
+
+    fun hideUndo() {
+        pendingUndoHide?.let { handler.removeCallbacks(it) }
+        pendingUndoHide = null
+        undoView.visibility = GONE
+    }
+
     fun setShift(shift: Boolean) {
         keyboardView.setShift(shift)
     }
@@ -158,6 +244,7 @@ class KeyboardContainer(
         passwordMode = password
         if (password) {
             suggestionViews.forEach { it.text = "" }
+            hideUndo()
         }
         if (shortcutViews.isNotEmpty()) {
             shortcutViews[0].isEnabled = !password
@@ -168,6 +255,12 @@ class KeyboardContainer(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         applyOneHanded(w)
+    }
+
+    override fun onDetachedFromWindow() {
+        pendingUndoHide?.let { handler.removeCallbacks(it) }
+        pendingUndoHide = null
+        super.onDetachedFromWindow()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

@@ -10,6 +10,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -108,6 +109,146 @@ class SettingsActivity : Activity() {
             }
         }
         root.addView(oneHandedSpinner)
+
+        root.addView(sectionLabel("Languages"))
+        val languageOrder = listOf("en", "pcm", "yo", "ha", "ig")
+        val languageLabels = mapOf(
+            "en" to "English",
+            "pcm" to "Pidgin",
+            "yo" to "Yoruba",
+            "ha" to "Hausa",
+            "ig" to "Igbo"
+        )
+        for (code in languageOrder) {
+            root.addView(CheckBox(this).apply {
+                text = "Enable ${languageLabels[code] ?: code}"
+                isChecked = prefs.languagesEnabled.contains(code)
+                setOnCheckedChangeListener { _, checked ->
+                    val updated = prefs.languagesEnabled.toMutableSet()
+                    if (checked) updated.add(code) else updated.remove(code)
+                    if (updated.isEmpty()) updated.add("en")
+                    prefs.languagesEnabled = updated
+                }
+            })
+        }
+        root.addView(sectionLabel("Active language"))
+        val currentLanguageSpinner = Spinner(this)
+        val languageNames = languageOrder.map { languageLabels[it] ?: it }
+        val languageAdapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_item, languageNames)
+        languageAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        currentLanguageSpinner.adapter = languageAdapter
+        currentLanguageSpinner.setSelection(
+            languageOrder.indexOf(prefs.currentLanguage).coerceAtLeast(0)
+        )
+        var refreshDictionaryDisplay: () -> Unit = {}
+        currentLanguageSpinner.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    prefs.currentLanguage = languageOrder[position]
+                    refreshDictionaryDisplay()
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) {
+                }
+            }
+        root.addView(currentLanguageSpinner)
+
+        root.addView(sectionLabel("Personal dictionary"))
+        val dictInput = EditText(this).apply {
+            hint = "Word"
+        }
+        val dictList = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF555555.toInt())
+        }
+        refreshDictionaryDisplay = {
+            val words = prefs.personalDictionary(prefs.currentLanguage).sorted()
+            dictList.text = if (words.isEmpty()) "(empty)" else words.joinToString(", ")
+        }
+        refreshDictionaryDisplay()
+        root.addView(dictInput)
+        root.addView(Button(this).apply {
+            text = "Add word"
+            setOnClickListener {
+                val word = dictInput.text.toString().trim()
+                if (word.isNotEmpty()) {
+                    prefs.addPersonalWord(prefs.currentLanguage, word)
+                    dictInput.text.clear()
+                    refreshDictionaryDisplay()
+                }
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Remove word"
+            setOnClickListener {
+                val word = dictInput.text.toString().trim()
+                if (word.isNotEmpty()) {
+                    prefs.removePersonalWord(prefs.currentLanguage, word)
+                    dictInput.text.clear()
+                    refreshDictionaryDisplay()
+                }
+            }
+        })
+        root.addView(dictList)
+
+        root.addView(sectionLabel("Text shortcuts"))
+        val shortcutKeyInput = EditText(this).apply {
+            hint = "Shortcut (e.g. brb)"
+        }
+        val shortcutValueInput = EditText(this).apply {
+            hint = "Expansion (e.g. be right back)"
+        }
+        val shortcutList = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF555555.toInt())
+        }
+        val refreshShortcuts = {
+            val map = prefs.shortcuts()
+            shortcutList.text = if (map.isEmpty()) {
+                "(empty)"
+            } else {
+                map.entries.joinToString("\n") { "${it.key} -> ${it.value}" }
+            }
+        }
+        refreshShortcuts()
+        root.addView(shortcutKeyInput)
+        root.addView(shortcutValueInput)
+        root.addView(Button(this).apply {
+            text = "Add shortcut"
+            setOnClickListener {
+                val key = shortcutKeyInput.text.toString().trim()
+                val value = shortcutValueInput.text.toString().trim()
+                if (key.isNotEmpty() && value.isNotEmpty()) {
+                    val updated = prefs.shortcuts().toMutableMap()
+                    updated[key] = value
+                    prefs.setShortcuts(updated)
+                    shortcutKeyInput.text.clear()
+                    shortcutValueInput.text.clear()
+                    refreshShortcuts()
+                }
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Remove shortcut"
+            setOnClickListener {
+                val key = shortcutKeyInput.text.toString().trim()
+                if (key.isNotEmpty()) {
+                    val updated = prefs.shortcuts().toMutableMap()
+                    val existing = updated.keys.firstOrNull { it.equals(key, ignoreCase = true) }
+                    if (existing != null) updated.remove(existing)
+                    prefs.setShortcuts(updated)
+                    shortcutKeyInput.text.clear()
+                    refreshShortcuts()
+                }
+            }
+        })
+        root.addView(shortcutList)
 
         root.addView(Button(this).apply {
             text = "Enable Keyboard"
