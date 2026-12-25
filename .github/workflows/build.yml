@@ -1,8 +1,5 @@
 name: build-apk
-on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,11 +14,11 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-      - name: Build debug APK
+      - name: Test and Build
         env:
           GROQ_KEY: ${{ secrets.GROQ_KEY }}
-        run: gradle :app:assembleDebug -PGROQ_KEY="${GROQ_KEY}"
+        run: gradle :app:testDebugUnitTest :app:assembleDebug -PGROQ_KEY="${GROQ_KEY}" --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: translator-ime-debug
+          name: ritmada-keyboard-debug
           path: app/build/outputs/apk/debug/app-debug.apk

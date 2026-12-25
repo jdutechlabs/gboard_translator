@@ -1,4 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <input-method xmlns:android="http://schemas.android.com/apk/res/android">
-    <subtype android:label="R Translator" android:imeSubtypeMode="keyboard"/>
+    <subtype
+        android:label="English"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeLocale="en_US"
+        android:languageTag="en-US" />
+    <subtype
+        android:label="Pidgin"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeLocale="en_NG"
+        android:languageTag="en-NG" />
+    <subtype
+        android:label="Yoruba"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeLocale="yo_NG"
+        android:languageTag="yo-NG" />
+    <subtype
+        android:label="Hausa"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeLocale="ha_NG"
+        android:languageTag="ha-NG" />
+    <subtype
+        android:label="Igbo"
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeLocale="ig_NG"
+        android:languageTag="ig-NG" />
 </input-method>

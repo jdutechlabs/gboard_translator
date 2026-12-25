@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TranslatorIME"
+rootProject.name = "RitmadaKeyboard"
 include(":app")

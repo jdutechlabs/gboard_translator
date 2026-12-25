@@ -4,18 +4,20 @@ plugins {
 }
 
 android {
-    namespace = "com.ritmada.translatorime"
+    namespace = "com.ritmada.keyboard"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.ritmada.translatorime"
+        applicationId = "com.ritmada.keyboard"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0"
+        versionName = "2.0"
 
         val groqKey = (project.findProperty("GROQ_KEY") as String?) ?: ""
+        val gifKey = (project.findProperty("GIF_KEY") as String?) ?: ""
         buildConfigField("String", "GROQ_KEY", "\"$groqKey\"")
+        buildConfigField("String", "GIF_KEY", "\"$gifKey\"")
     }
 
     buildTypes {
@@ -44,4 +46,5 @@ android {
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
 }
