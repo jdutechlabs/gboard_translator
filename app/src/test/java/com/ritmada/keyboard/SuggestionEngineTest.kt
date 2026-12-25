@@ -58,6 +58,41 @@ class SuggestionEngineTest {
     }
 
     @Test
+    fun autocorrectLeavesShortWordsAlone() {
+        val engine = englishEngine()
+        val result = engine.autocorrect("i", "en")
+        assertEquals("i", result.word)
+        assertNull(result.undoToken)
+        val twoLetters = engine.autocorrect("im", "en")
+        assertEquals("im", twoLetters.word)
+        assertNull(twoLetters.undoToken)
+    }
+
+    @Test
+    fun autocorrectUsesOnlyOneEditForShortWords() {
+        val shortEngine = SuggestionEngine(mapOf("en" to mapOf("abxy" to 100)))
+        val shortResult = shortEngine.autocorrect("abcd", "en")
+        assertEquals("abcd", shortResult.word)
+        assertNull(shortResult.undoToken)
+
+        val longEngine = SuggestionEngine(mapOf("en" to mapOf("abcxy" to 100)))
+        val longResult = longEngine.autocorrect("abcde", "en")
+        assertEquals("abcxy", longResult.word)
+        assertEquals("abcde", longResult.undoToken)
+    }
+
+    @Test
+    fun autocorrectPreservesCapitalization() {
+        val engine = englishEngine()
+        val titleCase = engine.autocorrect("Helo", "en")
+        assertEquals("Hello", titleCase.word)
+        assertEquals("Helo", titleCase.undoToken)
+        val allCaps = engine.autocorrect("HELO", "en")
+        assertEquals("HELLO", allCaps.word)
+        assertEquals("HELO", allCaps.undoToken)
+    }
+
+    @Test
     fun nextWordUsesBigramAndFallsBackToTopFrequency() {
         val engine = englishEngine()
         engine.learnBigram("good", "morning", "en")

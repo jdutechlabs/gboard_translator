@@ -99,6 +99,7 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        container?.keyboardView?.resetToLetters()
         passwordField = isPasswordField(info)
         currentLanguage = prefs.currentLanguage
         clipboardHelper.setPasswordField(passwordField)
@@ -170,8 +171,10 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         var toCommit = text
         if (toCommit.length == 1 && toCommit[0].isLetter()) {
-            val before = ic.getTextBeforeCursor(8, 0)?.toString().orEmpty()
-            if (toCommit[0].isLowerCase() && engine.shouldAutoCapitalize(before)) {
+            val before = ic.getTextBeforeCursor(8, 0)?.toString()
+            if (toCommit[0].isLowerCase() && before != null &&
+                engine.shouldAutoCapitalize(before)
+            ) {
                 toCommit = toCommit[0].uppercaseChar().toString()
             }
         }
@@ -333,9 +336,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         val ic = currentInputConnection ?: return
         resetShift()
-        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-            ?: EditorInfo.IME_ACTION_NONE
-        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+        val action = enterActionFor(currentInputEditorInfo?.imeOptions ?: 0)
+        if (action != null) {
             ic.performEditorAction(action)
         } else {
             ic.commitText("\n", 1)
@@ -652,5 +654,17 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         private val SUPPORTED_LANGUAGES = listOf("en", "pcm", "yo", "ha", "ig")
         private val TRANSLATE_TARGETS =
             listOf("English", "Hinglish", "Pidgin", "Yoruba", "Hausa", "Igbo", "French", "Arabic")
+
+        fun enterActionFor(imeOptions: Int): Int? {
+            if ((imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return null
+            val action = imeOptions and EditorInfo.IME_MASK_ACTION
+            return if (action == EditorInfo.IME_ACTION_NONE ||
+                action == EditorInfo.IME_ACTION_UNSPECIFIED
+            ) {
+                null
+            } else {
+                action
+            }
+        }
     }
 }

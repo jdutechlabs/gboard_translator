@@ -43,7 +43,7 @@ class Prefs(context: Context) {
         }
 
     var glideEnabled: Boolean
-        get() = sp.getBoolean("glide_enabled", true)
+        get() = sp.getBoolean("glide_enabled", false)
         set(value) {
             sp.edit().putBoolean("glide_enabled", value).apply()
         }

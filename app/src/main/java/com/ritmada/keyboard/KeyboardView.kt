@@ -44,7 +44,7 @@ class KeyboardView(context: Context) : View(context) {
     var listener: Listener? = null
     var soundEnabled: Boolean = true
     var hapticsEnabled: Boolean = true
-    var glideEnabled: Boolean = true
+    var glideEnabled: Boolean = false
     var glideBlocked: Boolean = false
     private var glideWords: List<String> = emptyList()
     private var glideDecoder: GlideDecoder? = null
@@ -118,6 +118,16 @@ class KeyboardView(context: Context) : View(context) {
         this.theme = theme
         setBackgroundColor(theme.background)
         invalidate()
+    }
+
+    fun resetToLetters() {
+        cancelTouches()
+        val wasShift = shift
+        shift = false
+        page = KeyboardPage.LETTERS
+        emojiCategory = 0
+        if (wasShift) listener?.onResetShift()
+        rebuildLayout()
     }
 
     fun cancelTouches() {
@@ -543,9 +553,9 @@ class KeyboardView(context: Context) : View(context) {
     private fun decodeGlide(state: PointerState): String? {
         if (!glideEnabled || glideBlocked) return null
         val path = state.glidePath
-        if (path.size < 3) return null
+        if (path.size < MIN_GLIDE_POINTS) return null
         val first = path.first()
-        val limit = dp(28f)
+        val limit = dp(48f)
         val limitSquared = limit * limit
         var maxSpanSquared = 0f
         for (point in path) {
@@ -555,8 +565,21 @@ class KeyboardView(context: Context) : View(context) {
             if (distanceSquared > maxSpanSquared) maxSpanSquared = distanceSquared
         }
         if (maxSpanSquared < limitSquared) return null
+        if (countGlideLetterKeys(path) < 2) return null
         val decoder = glideDecoder ?: buildGlideDecoder().also { glideDecoder = it }
         return decoder?.decode(path)
+    }
+
+    private fun countGlideLetterKeys(path: List<GlidePoint>): Int {
+        val letters = mutableSetOf<Char>()
+        for (point in path) {
+            val key = hitTest(point.x, point.y)?.key ?: continue
+            if (isGlideStartKey(key)) {
+                letters.add(key.label[0].lowercaseChar())
+                if (letters.size >= 2) return letters.size
+            }
+        }
+        return letters.size
     }
 
     private fun buildGlideDecoder(): GlideDecoder? {
@@ -578,4 +601,8 @@ class KeyboardView(context: Context) : View(context) {
     private fun swipeThreshold(): Float = dp(36f)
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
+
+    companion object {
+        private const val MIN_GLIDE_POINTS = 5
+    }
 }

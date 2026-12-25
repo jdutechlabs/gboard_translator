@@ -16,8 +16,10 @@ emoji search, GIF search, themes, and keyboard layout controls.
   on delete removes the previous word; swipe space left/right moves the cursor by word.
 - Optional number row, light/dark plus three custom color presets (`ocean`, `sunset`,
   `forest`), adjustable keyboard height (200–360 dp), and one-handed left/right offset.
-- Optional glide typing (toggle in settings): slide across letters and GlideDecoder
-  matches the path to dictionary word shapes.
+- Optional glide typing (off by default; enable it in settings): slide across letters
+  and GlideDecoder matches the path to dictionary word shapes. Small taps and short
+  drifts stay normal key presses; a deliberate glide needs several samples, a wider
+  travel span, and multiple letter keys.
 - Floating keyboard mode is not implemented; the docked keyboard with adjustable height
   and one-handed offset covers compact use without overlay permission.
 
@@ -25,7 +27,10 @@ emoji search, GIF search, themes, and keyboard layout controls.
 - Bundled starter dictionaries for English, Pidgin, Yoruba, Hausa, and Igbo.
 - Top-bar suggestions with tap-to-commit and long-press-to-remove-from-personal-dictionary.
 - Autocorrect on space/punctuation with a 3-second Undo button, next-word prediction
-  from bigrams and frequency, auto-capitalization, and double-space period.
+  from bigrams and frequency, auto-capitalization, and double-space period. One- and
+  two-letter words are left alone, short words allow only one edit, corrected words
+  keep title/all-caps case, and Enter respects `IME_FLAG_NO_ENTER_ACTION`.
+- Each new input session starts on the letter page with shift cleared.
 - Personal dictionary add/remove and text shortcut expansion (for example `brb` ->
   `be right back`) configured in settings.
 - Active language can be switched from the keyboard top bar or settings; the IME subtype
@@ -92,9 +97,11 @@ dictionary, text shortcuts, translate target, and microphone permission.
 ## Tests
 
 JVM unit tests cover the suggestion engine, glide decoder, clipboard history filtering,
-and password guard predicate:
+password guard predicate, and Robolectric keyboard input integration (typing, delete,
+space, enter, shift, symbols, page reset, auto-cap fallback, and glide defaults):
 
 - `SuggestionEngineTest.kt`
 - `GlideDecoderTest.kt`
 - `ClipboardHelperTest.kt`
 - `PrivacyGuardTest.kt`
+- `KeyboardInputTest.kt`

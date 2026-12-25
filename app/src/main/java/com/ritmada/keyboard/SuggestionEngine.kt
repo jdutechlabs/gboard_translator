@@ -133,11 +133,13 @@ class SuggestionEngine(seed: Map<String, Map<String, Int>> = emptyMap()) {
         val original = word
         val normalized = normalizeWord(word)
         if (normalized.isEmpty()) return AutocorrectResult(original, null)
+        if (normalized.length <= 2) return AutocorrectResult(original, null)
         val frequency = frequencies[lang] ?: emptyMap()
         val personal = personalWords[lang] ?: emptySet()
         if (frequency.containsKey(normalized) || personal.contains(normalized)) {
             return AutocorrectResult(original, null)
         }
+        val maxEdits = if (normalized.length <= 4) 1 else 2
         var best: String? = null
         var bestScore = Int.MIN_VALUE
         val candidates = LinkedHashSet<String>()
@@ -145,8 +147,8 @@ class SuggestionEngine(seed: Map<String, Map<String, Int>> = emptyMap()) {
         candidates.addAll(personal)
         for (candidate in candidates) {
             if (candidate == normalized) continue
-            if (kotlin.math.abs(candidate.length - normalized.length) > 2) continue
-            if (editDistance(normalized, candidate) <= 2) {
+            if (kotlin.math.abs(candidate.length - normalized.length) > maxEdits) continue
+            if (editDistance(normalized, candidate) <= maxEdits) {
                 val candidateScore = score(candidate, frequency, personal)
                 if (candidateScore > bestScore ||
                     (candidateScore == bestScore && best != null && candidate < best)
@@ -157,10 +159,21 @@ class SuggestionEngine(seed: Map<String, Map<String, Int>> = emptyMap()) {
             }
         }
         return if (best != null) {
-            AutocorrectResult(best, original)
+            AutocorrectResult(matchCase(original, best), original)
         } else {
             AutocorrectResult(original, null)
         }
+    }
+
+    private fun matchCase(original: String, replacement: String): String {
+        val letters = original.filter { it.isLetter() }
+        if (letters.isEmpty()) return replacement
+        if (letters.all { it.isUpperCase() }) return replacement.uppercase()
+        val firstIndex = original.indexOfFirst { it.isLetter() }
+        if (firstIndex >= 0 && original[firstIndex].isUpperCase()) {
+            return replacement.replaceFirstChar { it.uppercaseChar() }
+        }
+        return replacement
     }
 
     fun shouldAutoCapitalize(textBeforeCursor: String): Boolean {
