@@ -255,47 +255,48 @@ class SettingsActivity : Activity() {
         })
         root.addView(shortcutList)
 
-        root.addView(sectionLabel("Translate target"))
-        val translateTargets = listOf(
-            "English",
-            "Hinglish",
-            "Pidgin",
-            "Yoruba",
-            "Hausa",
-            "Igbo",
-            "French",
-            "Arabic"
-        )
-        val targetSpinner = Spinner(this)
-        val targetAdapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_item,
-            translateTargets
-        )
-        targetAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        targetSpinner.adapter = targetAdapter
-        targetSpinner.setSelection(
-            translateTargets.indexOf(prefs.translateTarget).coerceAtLeast(0)
-        )
-        targetSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(
-                parent: AdapterView<*>?,
-                view: View?,
-                position: Int,
-                id: Long
-            ) {
-                prefs.translateTarget = translateTargets[position]
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {
-            }
+        root.addView(sectionLabel("Translation"))
+        val translationRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
         }
-        root.addView(targetSpinner)
+        translationRow.addView(
+            translationColumn(
+                "From",
+                TranslationLanguages.sourceLanguages,
+                prefs.translateSource
+            ) { selected ->
+                prefs.translateSource = selected
+            },
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                rightMargin = dp(8)
+            }
+        )
+        translationRow.addView(
+            translationColumn(
+                "To",
+                TranslationLanguages.targetLanguages,
+                prefs.translateTarget
+            ) { selected ->
+                prefs.translateTarget = selected
+            },
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                leftMargin = dp(8)
+            }
+        )
+        root.addView(translationRow)
         root.addView(TextView(this).apply {
-            text = "Choose the output language. Choose Hinglish to turn English into natural " +
-                "Roman-script Hindi-English, or choose English to translate Hinglish into " +
-                "English. Select text before tapping Translate, or translate the text before " +
-                "the cursor."
+            text = "Defaults are English to Hinglish. Select text before tapping the globe " +
+                "to prefill the translator, or use the text before the cursor. The dedicated " +
+                "translator screen has language selectors, a swap button, and a copy button, " +
+                "and never replaces your message text."
             textSize = 13f
             setTextColor(0xFF555555.toInt())
             setPadding(0, dp(4), 0, dp(8))
@@ -419,6 +420,47 @@ class SettingsActivity : Activity() {
             isChecked = checked
             setOnCheckedChangeListener { _, value -> onChange(value) }
         }
+    }
+
+    private fun translationColumn(
+        label: String,
+        options: List<String>,
+        current: String,
+        onSelected: (String) -> Unit
+    ): LinearLayout {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        column.addView(TextView(this).apply {
+            text = label
+            textSize = 12f
+            setTextColor(0xFF666666.toInt())
+            setPadding(0, 0, 0, dp(4))
+        })
+        val spinner = Spinner(this)
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            options
+        )
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinner.adapter = adapter
+        spinner.setSelection(options.indexOf(current).coerceAtLeast(0))
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>?,
+                view: View?,
+                position: Int,
+                id: Long
+            ) {
+                onSelected(options[position])
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {
+            }
+        }
+        column.addView(spinner)
+        return column
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

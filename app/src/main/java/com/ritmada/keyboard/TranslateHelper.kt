@@ -16,14 +16,35 @@ object TranslateHelper {
 
     private const val ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
     private const val MODEL = "openai/gpt-oss-120b"
+    private const val MIN_OUTPUT_TOKENS = 1024
+    private const val MAX_OUTPUT_TOKENS = 8192
+    private const val PRESERVATION =
+        "Preserve meaning, tone, names, numbers, punctuation, and line breaks."
+    private const val NO_REVERSE_TRANSLATION =
+        "If the text is already in the requested output language, keep it in that " +
+            "language rather than switching languages."
+    private const val OUTPUT_ONLY =
+        "Output only the translation, with no quotes, labels, or explanation."
+
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    internal data class TranslationResult(val text: String?, val error: String?)
+
     fun translate(text: String, target: String, callback: (String?, String?) -> Unit) {
+        translate(text, TranslationLanguages.DETECT, target, callback)
+    }
+
+    fun translate(
+        text: String,
+        source: String,
+        target: String,
+        callback: (String?, String?) -> Unit
+    ) {
         if (text.isBlank()) {
             callback(null, "Nothing to translate")
             return
@@ -38,7 +59,7 @@ object TranslateHelper {
             JSONObject()
                 .put("model", MODEL)
                 .put("temperature", 0.2)
-                .put("max_tokens", 512)
+                .put("max_tokens", maxTokensFor(text))
                 .put(
                     "messages",
                     JSONArray()
@@ -46,7 +67,7 @@ object TranslateHelper {
                             JSONObject().put(
                                 "role",
                                 "system"
-                            ).put("content", systemPrompt(target))
+                            ).put("content", systemPrompt(source, target))
                         )
                         .put(JSONObject().put("role", "user").put("content", text))
                 )
@@ -84,49 +105,84 @@ object TranslateHelper {
                         callback(null, message)
                         return
                     }
-                    val body = resp.body?.string()
-                    if (body.isNullOrEmpty()) {
-                        callback(null, "Empty translation response")
+                    val body = try {
+                        resp.body?.string()
+                    } catch (e: IOException) {
+                        callback(null, "Translation failed. Check your connection.")
                         return
                     }
-                    val out = try {
-                        JSONObject(body)
-                            .optJSONArray("choices")
-                            ?.optJSONObject(0)
-                            ?.optJSONObject("message")
-                            ?.optString("content")
-                            ?.trim()
-                    } catch (e: Exception) {
-                        null
-                    }
-                    if (out.isNullOrEmpty()) {
-                        callback(null, "Translation failed")
-                    } else {
-                        callback(out, null)
-                    }
+                    val result = parseResponse(body)
+                    callback(result.text, result.error)
                 }
             }
         })
     }
 
+    internal fun parseResponse(body: String?): TranslationResult {
+        if (body.isNullOrEmpty()) {
+            return TranslationResult(null, "Empty translation response")
+        }
+        val root = try {
+            JSONObject(body)
+        } catch (e: Exception) {
+            return TranslationResult(null, "Translation failed")
+        }
+        val choice = root.optJSONArray("choices")?.optJSONObject(0)
+            ?: return TranslationResult(null, "Translation failed")
+        val finishReason = choice.optString("finish_reason", "")
+        if (finishReason.equals("length", ignoreCase = true) ||
+            finishReason.equals("max_tokens", ignoreCase = true)
+        ) {
+            return TranslationResult(
+                null,
+                "Translation was cut off because the text is too long. " +
+                    "Try translating a shorter section."
+            )
+        }
+        val content = choice.optJSONObject("message")?.optString("content")
+        val out = content?.trim()
+        return if (out.isNullOrEmpty()) {
+            TranslationResult(null, "Translation failed")
+        } else {
+            TranslationResult(out, null)
+        }
+    }
+
+    internal fun maxTokensFor(text: String): Int {
+        return (text.length / 2 + 512).coerceIn(MIN_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS)
+    }
+
     internal fun systemPrompt(target: String): String {
-        val instructions = when (target) {
-            "English" ->
+        return systemPrompt(TranslationLanguages.DETECT, target)
+    }
+
+    internal fun systemPrompt(source: String, target: String): String {
+        val normalizedSource = TranslationLanguages.normalizeSource(source)
+        val normalizedTarget = TranslationLanguages.normalizeTarget(target)
+        if (normalizedSource == normalizedTarget) {
+            return "The input is already $normalizedTarget. Keep it in $normalizedTarget " +
+                "rather than switching languages. $PRESERVATION $OUTPUT_ONLY"
+        }
+        val sourceInstruction = if (normalizedSource == TranslationLanguages.DETECT) {
+            "Detect the source language automatically."
+        } else {
+            "The source language is $normalizedSource. Translate the input from " +
+                "$normalizedSource into $normalizedTarget."
+        }
+        val instructions = when (normalizedTarget) {
+            TranslationLanguages.ENGLISH ->
                 "Translate Hindi, including Hinglish written in Latin letters, into natural, " +
-                    "fluent English. Detect the source language automatically."
-            "Hinglish" ->
+                    "fluent English."
+            TranslationLanguages.HINGLISH ->
                 "Translate into natural, conversational Hinglish: Hindi-English code-switching " +
                     "as commonly spoken in India. For English input, render the meaning in " +
                     "Hinglish; for Hindi or Hinglish input, keep it natural Hinglish. Write all " +
                     "Hindi in Latin/Roman letters only, never Devanagari. Prefer everyday " +
                     "phrasing over word-for-word translation."
             else ->
-                "Detect the source language automatically and translate into $target using " +
-                    "natural, fluent phrasing."
+                "Translate into $normalizedTarget using natural, fluent phrasing."
         }
-        return "$instructions Preserve meaning, tone, names, numbers, punctuation, and line " +
-            "breaks. If the text is already in the requested output language, keep it in that " +
-            "language rather than switching languages. Output only the translation, with no " +
-            "quotes, labels, or explanation."
+        return "$sourceInstruction $instructions $PRESERVATION $NO_REVERSE_TRANSLATION " +
+            OUTPUT_ONLY
     }
 }

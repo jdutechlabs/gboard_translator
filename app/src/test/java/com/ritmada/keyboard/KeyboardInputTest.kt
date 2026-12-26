@@ -1,16 +1,19 @@
 package com.ritmada.keyboard
 
+import android.content.Intent
 import android.graphics.PointF
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -19,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
@@ -161,6 +165,108 @@ class KeyboardInputTest {
         assertEquals("xh", fake.text)
     }
 
+    @Test
+    fun globeLaunchesTranslatorWithSelectedTextWithoutChangingComposer() {
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        prefs.translateSource = TranslationLanguages.FRENCH
+        prefs.translateTarget = TranslationLanguages.ARABIC
+        fake.text = "Hello world"
+        fake.cursor = 5
+        fake.selectedText = "world"
+
+        val globe = findViewByDescription(container, "Open translator")
+        assertNotNull(globe)
+        assertTrue(globe!!.performClick())
+
+        val started = shadowOf(service).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(TranslatorActivity::class.java.name, started.component?.className)
+        assertEquals("world", started.getStringExtra(TranslatorActivity.EXTRA_INPUT_TEXT))
+        assertEquals(
+            "French",
+            started.getStringExtra(TranslatorActivity.EXTRA_SOURCE_LANGUAGE)
+        )
+        assertEquals(
+            "Arabic",
+            started.getStringExtra(TranslatorActivity.EXTRA_TARGET_LANGUAGE)
+        )
+        assertTrue((started.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertEquals("Hello world", fake.text)
+        assertEquals(5, fake.cursor)
+        assertNull(fake.lastEditorAction)
+    }
+
+    @Test
+    fun globeOpensTranslatorWithTextBeforeCursorWhenNothingSelected() {
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        prefs.translateSource = TranslationLanguages.ENGLISH
+        prefs.translateTarget = TranslationLanguages.HINGLISH
+        fake.text = "draft message"
+        fake.cursor = fake.text.length
+        fake.selectedText = null
+
+        val globe = findViewByDescription(container, "Open translator")
+        assertNotNull(globe)
+        assertTrue(globe!!.performClick())
+
+        val started = shadowOf(service).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(
+            "draft message",
+            started.getStringExtra(TranslatorActivity.EXTRA_INPUT_TEXT)
+        )
+        assertEquals("English", started.getStringExtra(TranslatorActivity.EXTRA_SOURCE_LANGUAGE))
+        assertEquals("Hinglish", started.getStringExtra(TranslatorActivity.EXTRA_TARGET_LANGUAGE))
+        assertEquals("draft message", fake.text)
+        assertEquals(fake.text.length, fake.cursor)
+    }
+
+    @Test
+    fun globeOpensEmptyTranslatorWhenComposerAndSelectionAreEmpty() {
+        fake.text = ""
+        fake.cursor = 0
+
+        val globe = findViewByDescription(container, "Open translator")
+        assertNotNull(globe)
+        assertTrue(globe!!.performClick())
+
+        val started = shadowOf(service).nextStartedActivity
+        assertNotNull(started)
+        assertEquals("", started.getStringExtra(TranslatorActivity.EXTRA_INPUT_TEXT))
+        assertEquals("", fake.text)
+        assertEquals(0, fake.cursor)
+    }
+
+    @Test
+    fun passwordFieldBlocksTranslatorLaunch() {
+        editorInfo.inputType = EditorInfo.TYPE_CLASS_TEXT or
+            EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
+        setServiceField("mInputEditorInfo", editorInfo)
+        service.onStartInputView(editorInfo, false)
+        fake.text = "secret"
+        fake.cursor = fake.text.length
+
+        service.onTranslatePressed()
+
+        assertNull(shadowOf(service).nextStartedActivity)
+        val globe = findViewByDescription(container, "Open translator")
+        assertNotNull(globe)
+        assertFalse(globe!!.isEnabled)
+        assertEquals("secret", fake.text)
+        assertEquals(6, fake.cursor)
+    }
+
+    private fun findViewByDescription(root: View, description: String): View? {
+        if (root.contentDescription?.toString() == description) return root
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                val match = findViewByDescription(root.getChildAt(index), description)
+                if (match != null) return match
+            }
+        }
+        return null
+    }
+
     private fun layoutContainer() {
         val width = 360
         val height = 700
@@ -299,6 +405,7 @@ class KeyboardInputTest {
     private class FakeInputConnection(initialText: String = "") {
         var text: String = initialText
         var cursor: Int = initialText.length
+        var selectedText: String? = null
         var returnNullBeforeCursor: Boolean = false
         var lastEditorAction: Int? = null
 
@@ -322,7 +429,7 @@ class KeyboardInputTest {
                     }
                 }
                 "getTextAfterCursor" -> SpannableStringBuilder("")
-                "getSelectedText" -> null
+                "getSelectedText" -> selectedText?.let { SpannableStringBuilder(it) }
                 "commitText" -> {
                     val value = args?.getOrNull(0)?.toString().orEmpty()
                     val position = cursor.coerceIn(0, text.length)

@@ -1,6 +1,7 @@
 package com.ritmada.keyboard
 
 import android.content.ClipDescription
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.net.Uri
 import android.os.Handler
@@ -493,20 +494,21 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onTranslatePressed() {
-        translateCurrentInput()
-    }
-
-    override fun onTranslateTargetCycle() {
         if (passwordField) return
-        val index = TRANSLATE_TARGETS.indexOf(prefs.translateTarget)
-        val next = if (index >= 0) {
-            TRANSLATE_TARGETS[(index + 1) % TRANSLATE_TARGETS.size]
+        val ic = currentInputConnection
+        val selected = ic?.getSelectedText(0)?.toString().orEmpty()
+        val sourceText = if (selected.isNotBlank()) {
+            selected
         } else {
-            TRANSLATE_TARGETS.first()
+            ic?.getTextBeforeCursor(MAX_TRANSLATE_PREFILL_CHARS, 0)?.toString().orEmpty()
         }
-        prefs.translateTarget = next
-        container?.updateTranslateTarget(next)
-        Toast.makeText(this, "Translate target: $next", Toast.LENGTH_SHORT).show()
+        val intent = Intent(this, TranslatorActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(TranslatorActivity.EXTRA_INPUT_TEXT, sourceText)
+            putExtra(TranslatorActivity.EXTRA_SOURCE_LANGUAGE, prefs.translateSource)
+            putExtra(TranslatorActivity.EXTRA_TARGET_LANGUAGE, prefs.translateTarget)
+        }
+        startActivity(intent)
     }
 
     private fun commitVoiceResult(text: String) {
@@ -517,64 +519,6 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
         pendingUndo = null
         container?.hideUndo()
         refreshSuggestions()
-    }
-
-    private fun translateCurrentInput() {
-        if (passwordField) return
-        val ic = currentInputConnection ?: return
-        val selected = ic.getSelectedText(0)?.toString().orEmpty()
-        val fromSelection = selected.isNotEmpty()
-        val source = if (fromSelection) {
-            selected
-        } else {
-            ic.getTextBeforeCursor(4000, 0)?.toString().orEmpty()
-        }
-        if (source.isBlank()) {
-            Toast.makeText(this, "Nothing to translate", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val target = prefs.translateTarget
-        TranslateHelper.translate(source, target) { translated, error ->
-            mainHandler.post {
-                if (passwordField) return@post
-                if (error != null) {
-                    Toast.makeText(this, error, Toast.LENGTH_LONG).show()
-                    return@post
-                }
-                if (translated.isNullOrEmpty()) {
-                    Toast.makeText(this, "Translation failed", Toast.LENGTH_SHORT).show()
-                    return@post
-                }
-                val connection = currentInputConnection ?: return@post
-                if (connection !== ic) return@post
-                if (fromSelection) {
-                    if (connection.getSelectedText(0)?.toString() != source) {
-                        Toast.makeText(
-                            this,
-                            "Text changed before translation finished. Try again.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@post
-                    }
-                    connection.commitText(translated, 1)
-                } else {
-                    if (connection.getTextBeforeCursor(source.length, 0)?.toString() != source) {
-                        Toast.makeText(
-                            this,
-                            "Text changed before translation finished. Try again.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@post
-                    }
-                    connection.deleteSurroundingText(source.length, 0)
-                    connection.commitText(translated, 1)
-                }
-                resetShift()
-                pendingUndo = null
-                container?.hideUndo()
-                refreshSuggestions()
-            }
-        }
     }
 
     private fun updateSubtype(language: String) {
@@ -668,9 +612,8 @@ class KeyboardService : InputMethodService(), KeyboardView.Listener {
 
     companion object {
         private const val TAG = "KeyboardService"
+        private const val MAX_TRANSLATE_PREFILL_CHARS = 20_000
         private val SUPPORTED_LANGUAGES = listOf("en", "pcm", "yo", "ha", "ig")
-        private val TRANSLATE_TARGETS =
-            listOf("English", "Hinglish", "Pidgin", "Yoruba", "Hausa", "Igbo", "French", "Arabic")
 
         fun enterActionFor(imeOptions: Int): Int? {
             if ((imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return null

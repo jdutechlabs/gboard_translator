@@ -38,7 +38,6 @@ class KeyboardView(context: Context) : View(context) {
         fun onResultCommit(text: String)
         fun onMicPressed()
         fun onTranslatePressed()
-        fun onTranslateTargetCycle()
     }
 
     var listener: Listener? = null

@@ -108,14 +108,7 @@ class KeyboardContainer(
         translateShortcut = createShortcut("🌐") {
             if (!passwordMode) listener.onTranslatePressed()
         }
-        translateShortcut.setOnLongClickListener {
-            if (!passwordMode) {
-                listener.onTranslateTargetCycle()
-                true
-            } else {
-                false
-            }
-        }
+        translateShortcut.contentDescription = "Open translator"
         micShortcut = createShortcut("🎤") {
             if (!passwordMode) listener.onMicPressed()
         }
@@ -310,7 +303,6 @@ class KeyboardContainer(
         setKeyboardHeightDp(prefs.keyboardHeightDp)
         applyOneHanded(width)
         updateLanguageLabel(prefs.currentLanguage)
-        updateTranslateTarget(prefs.translateTarget)
     }
 
     fun setGlideWords(words: List<String>) {
@@ -398,11 +390,6 @@ class KeyboardContainer(
             else -> language.uppercase()
         }
         languageView.text = label
-    }
-
-    fun updateTranslateTarget(target: String) {
-        translateShortcut.contentDescription =
-            "Translate text to $target. Long-press to change the target language."
     }
 
     fun showUndo(label: String) {

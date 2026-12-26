@@ -6,6 +6,10 @@ class Prefs(context: Context) {
 
     private val sp = context.getSharedPreferences("ritmada_keyboard_prefs", Context.MODE_PRIVATE)
 
+    init {
+        migrateTranslationDefaults()
+    }
+
     var theme: String
         get() = sp.getString("theme", "dark") ?: "dark"
         set(value) {
@@ -61,11 +65,49 @@ class Prefs(context: Context) {
             sp.edit().putString("current_language", value).apply()
         }
 
-    var translateTarget: String
-        get() = sp.getString("translate_target", "English") ?: "English"
+    var translateSource: String
+        get() = TranslationLanguages.normalizeSource(sp.getString(KEY_TRANSLATE_SOURCE, null))
         set(value) {
-            sp.edit().putString("translate_target", value).apply()
+            sp.edit()
+                .putString(
+                    KEY_TRANSLATE_SOURCE,
+                    TranslationLanguages.normalizeSource(value)
+                )
+                .apply()
         }
+
+    var translateTarget: String
+        get() = TranslationLanguages.normalizeTarget(sp.getString(KEY_TRANSLATE_TARGET, null))
+        set(value) {
+            sp.edit()
+                .putString(
+                    KEY_TRANSLATE_TARGET,
+                    TranslationLanguages.normalizeTarget(value)
+                )
+                .apply()
+        }
+
+    private fun migrateTranslationDefaults() {
+        if (sp.getInt(KEY_TRANSLATE_DEFAULTS_VERSION, 0) >= TRANSLATE_DEFAULTS_VERSION) return
+        val storedTarget = sp.getString(KEY_TRANSLATE_TARGET, null)
+        val migratedTarget = if (storedTarget == null) {
+            TranslationLanguages.DEFAULT_TARGET
+        } else {
+            val normalized = TranslationLanguages.normalizeTarget(storedTarget)
+            if (normalized == TranslationLanguages.ENGLISH) {
+                TranslationLanguages.DEFAULT_TARGET
+            } else {
+                normalized
+            }
+        }
+        val editor = sp.edit()
+            .putString(KEY_TRANSLATE_TARGET, migratedTarget)
+            .putInt(KEY_TRANSLATE_DEFAULTS_VERSION, TRANSLATE_DEFAULTS_VERSION)
+        if (!sp.contains(KEY_TRANSLATE_SOURCE)) {
+            editor.putString(KEY_TRANSLATE_SOURCE, TranslationLanguages.DEFAULT_SOURCE)
+        }
+        editor.apply()
+    }
 
     fun personalDictionary(lang: String): Set<String> {
         return sp.getStringSet("dict_$lang", null)?.toSet() ?: emptySet()
@@ -102,5 +144,12 @@ class Prefs(context: Context) {
     fun setShortcuts(map: Map<String, String>) {
         val raw = map.entries.joinToString("\n") { "${it.key}=${it.value}" }
         sp.edit().putString("shortcuts", raw).apply()
+    }
+
+    private companion object {
+        const val KEY_TRANSLATE_SOURCE = "translate_source"
+        const val KEY_TRANSLATE_TARGET = "translate_target"
+        const val KEY_TRANSLATE_DEFAULTS_VERSION = "translate_defaults_version"
+        const val TRANSLATE_DEFAULTS_VERSION = 2
     }
 }

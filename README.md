@@ -41,23 +41,30 @@ emoji search, GIF search, themes, and keyboard layout controls.
   controls in the top-bar clipboard panel (history capped at 30 entries).
 - Voice input using Android `SpeechRecognizer`; grant microphone permission from settings
   and tap the mic shortcut on the keyboard.
-- Translation with Groq chat completions (`openai/gpt-oss-120b`) and source-aware prompts.
-  Choose **Hinglish** to translate English into natural Hindi-English written in Latin
-  letters, or choose **English** to translate Hinglish into English. Tap the globe shortcut
-  to translate selected text (or text before the cursor); long-press it to cycle the target
-  language. The target can also be chosen in settings.
+- Dedicated translator screen opened from the keyboard globe, using Groq chat completions
+  (`openai/gpt-oss-120b`) and source-aware prompts. It defaults to **English -> Hinglish**,
+  supports automatic source detection, **English**, **Hinglish**, **Pidgin**, **Yoruba**,
+  **Hausa**, **Igbo**, **French**, **Arabic**, and has explicit From/To selectors, a swap
+  button, and a **Translate** button. Tapping the globe prefills selected text, or text
+  before the cursor when nothing is selected, and opens an empty screen if there is no
+  text. Translation runs only after tapping **Translate**, appears in a scrollable,
+  selectable result, and **Copy translation** copies only the result. The keyboard never
+  replaces or edits your message text while translating; the default languages can also be
+  changed in settings, with a one-time migration of the old English target to Hinglish.
 - Emoji search panel with keyword filtering, plus GIF search using Tenor v2. Selecting a
   GIF commits it as image content when supported by the editor, otherwise inserts its URL.
 
 ## Privacy and security
 
 - Basic typing, suggestions, autocorrect, dictionaries, and glide typing work fully offline.
-- Network access is used only for explicit voice, translation, and GIF requests.
+- Network access is used only for explicit voice, translation, and GIF requests. Translation
+  requests happen only when **Translate** is tapped in the translator screen; opening the
+  screen or changing languages never sends text.
 - Password fields are detected from `EditorInfo` password variations and
   `IME_FLAG_NO_PERSONALIZED_LEARNING`. In password fields the keyboard never learns,
   never shows suggestions or autocorrects, never reads or writes the clipboard, never
-  glides, never translates, never starts voice input, and never uses the network; it only
-  commits typed characters.
+  glides, never translates or opens the translator, never starts voice input, and never
+  uses the network; it only commits typed characters.
 - Clipboard history is not captured while a password field is active.
 - No API keys are hardcoded. `GROQ_KEY` and optional `GIF_KEY` are supplied as GitHub
   repository secrets and Gradle properties (`-PGROQ_KEY`, `-PGIF_KEY`) into `BuildConfig`.
@@ -84,7 +91,7 @@ uploads the APK as the artifact named `ritmada-keyboard-debug`.
 
 Open the **Ritmada Keyboard** app (or the top-bar settings icon) to configure theme,
 height, number row, sound, vibration, glide typing, one-handed mode, languages, personal
-dictionary, text shortcuts, translate target, and microphone permission.
+dictionary, text shortcuts, default translation languages, and microphone permission.
 
 ## Secrets
 
@@ -98,11 +105,17 @@ dictionary, text shortcuts, translate target, and microphone permission.
 ## Tests
 
 JVM unit tests cover the suggestion engine, glide decoder, clipboard history filtering,
-password guard predicate, and Robolectric keyboard input integration (typing, delete,
-space, enter, shift, symbols, page reset, auto-cap fallback, and glide defaults):
+password guard predicate, translation prompts and response handling, language pairs and
+preferences migration, translator screen behavior, and Robolectric keyboard input
+integration (typing, delete, space, enter, shift, symbols, page reset, auto-cap fallback,
+glide defaults, globe prefill, and password-field guards):
 
 - `SuggestionEngineTest.kt`
 - `GlideDecoderTest.kt`
 - `ClipboardHelperTest.kt`
 - `PrivacyGuardTest.kt`
+- `TranslateHelperTest.kt`
+- `TranslationLanguagesTest.kt`
+- `TranslationPrefsTest.kt`
+- `TranslatorActivityTest.kt`
 - `KeyboardInputTest.kt`
